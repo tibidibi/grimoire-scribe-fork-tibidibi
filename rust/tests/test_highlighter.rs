@@ -1,0 +1,216 @@
+//! Tests for the coloured highlighter export (PDFs, PNGs, cache invalidation and settings persistence).
+
+use grimoire::prelude::*;
+use std::io::Cursor;
+
+const DPI: f32 = 300.0;
+
+fn hl_line(x0: f32, y0: f32, x1: f32, y1: f32, pressure: f32, seed: u32, tip: u8) -> Box<Stroke> {
+    let mut prm = ToolParams::default();
+    tool_params_default(TOOL_HIGHLIGHTER, &mut prm);
+    let mut s = stroke_new(TOOL_HIGHLIGHTER, &prm, seed);
+    s.ext[2] = tip;
+    let steps = 40;
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let pt = PenSample {
+            x: x0 + (x1 - x0) * t,
+            y: y0 + (y1 - y0) * t,
+            pressure,
+            tilt_x: 0.0,
+            tilt_y: 0.0,
+            t_ms: (i * 8) as u32,
+        };
+        stroke_append(&mut s, &pt, DPI);
+    }
+    s
+}
+
+fn pen_line(tool: ToolKind, x0: f32, y0: f32, x1: f32, y1: f32, pressure: f32, seed: u32) -> Box<Stroke> {
+    let mut prm = ToolParams::default();
+    tool_params_default(tool, &mut prm);
+    let mut s = stroke_new(tool, &prm, seed);
+    stroke_mark_tip(&mut s);
+    let steps = 30;
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let pt = PenSample {
+            x: x0 + (x1 - x0) * t,
+            y: y0 + (y1 - y0) * t,
+            pressure,
+            tilt_x: 0.0,
+            tilt_y: 0.0,
+            t_ms: (i * 8) as u32,
+        };
+        stroke_append(&mut s, &pt, DPI);
+    }
+    s
+}
+
+fn decode_png(bytes: &[u8]) -> (u32, u32, png::ColorType, Vec<u8>) {
+    let decoder = png::Decoder::new(Cursor::new(bytes));
+    let mut reader = decoder.read_info().expect("valid PNG");
+    let mut buf = vec![0u8; reader.output_buffer_size().expect("png size")];
+    let info = reader.next_frame(&mut buf).expect("decode PNG frame");
+    buf.truncate(info.buffer_size());
+    (info.width, info.height, info.color_type, buf)
+}
+
+#[test]
+fn colorful_highlighter_pdf_and_png_export_and_cache() {
+    let root = std::env::temp_dir().join(format!("grimoire-hl-export-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    assert_eq!(store_init(root.to_str().unwrap()), 0);
+    store_set_device(DPI, 400, 500);
+
+    let mut nb = NotebookInfo::default();
+    assert_eq!(store_create("HLColor", "", PAPER_BLANK, &mut nb), 0);
+    assert_eq!(store_add_page(&mut nb, 1, PAPER_BLANK), 0); // page 1: plain pen only
+
+    // Page 0: black text + two overlapping highlighter strokes + separate ballpoint stroke + erase stroke
+    let mut p0 = page_new(400, 500, PAPER_BLANK);
+    // Regular ballpoint stroke (must stay neutral gray, never tinted!)
+    page_add(&mut p0, pen_line(TOOL_BALLPOINT, 40.0, 230.0, 360.0, 230.0, 0.7, 50));
+    // Black fineliner text underneath highlighter
+    page_add(&mut p0, pen_line(TOOL_FINELINER, 60.0, 100.0, 340.0, 100.0, 1.0, 51));
+    // First highlighter pass across y=100 (x=40..360)
+    page_add(&mut p0, hl_line(40.0, 100.0, 360.0, 100.0, 0.5, 52, TIP_HIGHLIGHTER_VERTICAL));
+    // Second overlapping highlighter pass (x=180..360)
+    page_add(&mut p0, hl_line(180.0, 100.0, 360.0, 100.0, 0.5, 53, TIP_HIGHLIGHTER_VERTICAL));
+    // Erase stroke wiping the far-right portion of the highlight (x=310..350)
+    let mut eprm = ToolParams::default();
+    tool_params_default(TOOL_ERASER, &mut eprm);
+    let mut er = stroke_new(TOOL_ERASER, &eprm, erase_seed(TOOL_ERASER, 54));
+    for i in 0..=10 {
+        let pt = PenSample { x: 315.0 + 3.0 * i as f32, y: 100.0, pressure: 1.0, t_ms: i * 8, ..Default::default() };
+        stroke_append(&mut er, &pt, DPI);
+    }
+    page_add(&mut p0, er);
+    assert_eq!(store_save_page(&nb, 0, &p0), 0);
+
+    // Page 1: NO highlighter strokes -> must remain compact DeviceGray even when Yellow is active!
+    let mut p1 = page_new(400, 500, PAPER_BLANK);
+    page_add(&mut p1, pen_line(TOOL_BALLPOINT, 40.0, 100.0, 360.0, 100.0, 0.8, 60));
+    assert_eq!(store_save_page(&nb, 1, &p1), 0);
+
+    // 1. Default Gray: PDF uses DeviceGray only, PNG is Grayscale
+    export_set_highlighter_color(HighlighterColor::Gray);
+    let mut pdf_gray = Buf::default();
+    assert_eq!(export_notebook_pdf(&nb, DPI, &mut pdf_gray), 0);
+    let pdf_gray_str = String::from_utf8_lossy(&pdf_gray.data);
+    assert!(pdf_gray_str.contains("/ColorSpace /DeviceGray"));
+    assert!(!pdf_gray_str.contains("/ColorSpace /DeviceRGB"));
+
+    let mut png_gray = Buf::default();
+    assert_eq!(export_page_png(&nb, 0, DPI, &mut png_gray), 0);
+    let (_, _, ct, _) = decode_png(&png_gray.data);
+    assert_eq!(ct, png::ColorType::Grayscale);
+
+    // 2. Yellow: Page 0 is DeviceRGB (and RGB PNG), Page 1 stays DeviceGray!
+    export_set_highlighter_color(HighlighterColor::Yellow);
+    let mut pdf_yellow = Buf::default();
+    assert_eq!(export_notebook_pdf(&nb, DPI, &mut pdf_yellow), 0);
+    let pdf_y_str = String::from_utf8_lossy(&pdf_yellow.data);
+    assert_eq!(pdf_y_str.matches("/ColorSpace /DeviceRGB").count(), 1, "only page 0 has highlighter");
+    assert_eq!(pdf_y_str.matches("/ColorSpace /DeviceGray").count(), 1, "page 1 stays DeviceGray");
+
+    let mut png_yellow = Buf::default();
+    assert_eq!(export_page_png(&nb, 0, DPI, &mut png_yellow), 0);
+    let (pw, ph, ct, rgb) = decode_png(&png_yellow.data);
+    assert_eq!((pw, ph, ct), (400, 500, png::ColorType::Rgb));
+    let px_at = |x: usize, y: usize| -> [u8; 3] {
+        let i = (y * 400 + x) * 3;
+        [rgb[i], rgb[i + 1], rgb[i + 2]]
+    };
+    // Single-pass yellow highlight at (100, 80)
+    let y1 = px_at(100, 80);
+    assert!(y1[0] >= 245 && y1[1] >= 220 && y1[2] <= 130, "expected vivid yellow, got {y1:?}");
+    // Overlay (2-pass) yellow highlight at (220, 80) must be deeper / lower blue & green
+    let y2 = px_at(220, 80);
+    assert!(y2[0] >= 245 && y2[1] < y1[1] && y2[2] < y1[2] - 25, "overlay yellow should be richer: {y2:?} vs {y1:?}");
+    // Black fineliner underneath at (120, 100) stays crisp black
+    let blk = px_at(120, 100);
+    assert!(blk[0] <= 20 && blk[1] <= 20 && blk[2] <= 20, "black ink under yellow must stay black: {blk:?}");
+    // Separate ballpoint stroke at (200, 230) stays neutral gray (R == G == B)
+    let bp = px_at(200, 230);
+    assert!(bp[0] < 100 && bp[0] == bp[1] && bp[1] == bp[2], "ballpoint must stay neutral gray: {bp:?}");
+    // Erased spot at (330, 100) is cleanly restored to white
+    let er_px = px_at(330, 100);
+    assert_eq!(er_px, [255, 255, 255], "erased highlight must return to pure white: {er_px:?}");
+
+    // Shrunk RGB PNG (shrink = 2) also decodes as valid 200x250 RGB with yellow highlight
+    let mut png_half = Buf::default();
+    assert_eq!(export_page_png_ex(&nb, 0, DPI, PAGE_LAYER_ALL, 2, None, &mut png_half), 0);
+    let (sw, sh, sct, srgb) = decode_png(&png_half.data);
+    assert_eq!((sw, sh, sct), (200, 250, png::ColorType::Rgb));
+    let si = (40 * 200 + 50) * 3;
+    assert!(srgb[si] >= 240 && srgb[si + 1] >= 215 && srgb[si + 2] <= 135, "shrunk yellow: {:?}", &srgb[si..si + 3]);
+
+    // Share Studio ink/paper layers remain 1-channel Grayscale
+    let mut png_ink = Buf::default();
+    assert_eq!(export_page_png_ex(&nb, 0, DPI, PAGE_LAYER_INK, 1, None, &mut png_ink), 0);
+    let (_, _, ict, _) = decode_png(&png_ink.data);
+    assert_eq!(ict, png::ColorType::Grayscale);
+
+    // 3. Verify every other colour choice produces its distinct hue
+    let checks: [(HighlighterColor, &dyn Fn([u8; 3]) -> bool); 5] = [
+        (HighlighterColor::Green, &|c| c[1] > c[0] + 40 && c[1] > c[2] + 40),
+        (HighlighterColor::Blue, &|c| c[2] > c[0] + 60 && c[1] > c[0] + 30),
+        (HighlighterColor::Pink, &|c| c[0] > c[1] + 50 && c[2] > c[1] + 20),
+        (HighlighterColor::Orange, &|c| c[0] > c[1] + 30 && c[1] > c[2] + 40),
+        (HighlighterColor::Purple, &|c| c[2] > c[1] + 50 && c[0] > c[1] + 20),
+    ];
+    for (col, pred) in checks {
+        export_set_highlighter_color(col);
+        let mut buf = Buf::default();
+        assert_eq!(export_page_png(&nb, 0, DPI, &mut buf), 0);
+        let (_, _, ct, data) = decode_png(&buf.data);
+        assert_eq!(ct, png::ColorType::Rgb);
+        let i = (80 * 400 + 100) * 3;
+        let px = [data[i], data[i + 1], data[i + 2]];
+        assert!(pred(px), "color {:?} did not match expected hue: {px:?}", col);
+    }
+
+    // 4. PDF mirror cache invalidation when switching highlighter colours
+    let mirror = root.join("PDFs");
+    std::fs::create_dir_all(&mirror).unwrap();
+    export_set_highlighter_color(HighlighterColor::Yellow);
+    assert_eq!(export_mirror_pdf(&nb, DPI, mirror.to_str().unwrap()), 0);
+    let mpath = mirror.join("HLColor.pdf");
+    let bytes_yellow = std::fs::read(&mpath).unwrap();
+    let r0 = pdf_pages_rendered();
+    // Same colour again: cache hit (0 pages re-rendered)
+    assert_eq!(export_mirror_pdf(&nb, DPI, mirror.to_str().unwrap()), 0);
+    assert_eq!(pdf_pages_rendered(), r0, "unchanged colour must hit PDF cache");
+    // Switch to Blue: cache miss, PDF bytes change!
+    export_set_highlighter_color(HighlighterColor::Blue);
+    assert_eq!(export_mirror_pdf(&nb, DPI, mirror.to_str().unwrap()), 0);
+    assert!(pdf_pages_rendered() > r0, "changing colour must invalidate PDF cache");
+    let bytes_blue = std::fs::read(&mpath).unwrap();
+    assert_ne!(bytes_yellow, bytes_blue, "Blue PDF must differ from Yellow PDF");
+
+    // 5. Settings persistence round-trip & unknown value preservation
+    for idx in 0..HighlighterColor::COUNT as i32 {
+        let mut s = Settings::default();
+        settings_default(&mut s);
+        s.highlighter_color = idx;
+        assert_eq!(settings_save(&s), 0);
+        let mut back = Settings::default();
+        assert_eq!(settings_load(&mut back), 0);
+        assert_eq!(back.highlighter_color, idx);
+    }
+    let ini_path = root.join("settings.ini");
+    std::fs::write(&ini_path, "highlighter_color=ultraviolet\n").unwrap();
+    let mut unk = Settings::default();
+    assert_eq!(settings_load(&mut unk), 0);
+    assert_eq!(unk.highlighter_color, 0, "unknown colour falls back to Gray");
+    assert_eq!(settings_save(&unk), 0);
+    let saved_ini = std::fs::read_to_string(&ini_path).unwrap();
+    assert!(saved_ini.contains("highlighter_color=ultraviolet"), "unknown colour preserved on disk:\n{saved_ini}");
+
+    export_set_highlighter_color(HighlighterColor::Gray);
+    page_free(p0);
+    page_free(p1);
+    let _ = std::fs::remove_dir_all(&root);
+}

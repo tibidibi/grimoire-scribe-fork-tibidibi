@@ -4,6 +4,70 @@
 //! one growing block.
 
 use crate::prelude::*;
+use std::sync::atomic::{AtomicI32, Ordering};
+
+// ---- Highlighter export colour ----
+
+/// The colour the highlighter renders in when exporting PDFs, PNGs and ZIPs (on the Kindle's e-ink
+/// display it is always grayscale). Persisted in settings.ini as `highlighter_color` by `NAMES`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HighlighterColor {
+    #[default]
+    Gray = 0,
+    Yellow = 1,
+    Green = 2,
+    Blue = 3,
+    Pink = 4,
+    Orange = 5,
+    Purple = 6,
+}
+
+impl HighlighterColor {
+    pub const COUNT: usize = 7;
+    pub const NAMES: [&'static str; 7] = ["gray", "yellow", "green", "blue", "pink", "orange", "purple"];
+
+    pub fn from_index(i: i32) -> HighlighterColor {
+        match i {
+            1 => HighlighterColor::Yellow,
+            2 => HighlighterColor::Green,
+            3 => HighlighterColor::Blue,
+            4 => HighlighterColor::Pink,
+            5 => HighlighterColor::Orange,
+            6 => HighlighterColor::Purple,
+            _ => HighlighterColor::Gray,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        Self::NAMES[self as usize]
+    }
+
+    /// Full-saturation multiply tint `(R, G, B)` for this highlighter colour, or `None` for grayscale.
+    pub fn rgb(self) -> Option<[u8; 3]> {
+        match self {
+            HighlighterColor::Gray => None,
+            HighlighterColor::Yellow => Some([255, 228, 0]),
+            HighlighterColor::Green => Some([90, 235, 90]),
+            HighlighterColor::Blue => Some([75, 195, 255]),
+            HighlighterColor::Pink => Some([255, 105, 190]),
+            HighlighterColor::Orange => Some([255, 155, 30]),
+            HighlighterColor::Purple => Some([185, 115, 255]),
+        }
+    }
+}
+
+static HL_EXPORT_COLOR: AtomicI32 = AtomicI32::new(0);
+
+/// Sets the highlighter export colour used by PDF/PNG/ZIP exports (and inherited by forked mirror
+/// and share children).
+pub fn export_set_highlighter_color(c: HighlighterColor) {
+    HL_EXPORT_COLOR.store(c as i32, Ordering::Relaxed);
+}
+
+/// The highlighter export colour currently in use.
+pub fn export_highlighter_color() -> HighlighterColor {
+    HighlighterColor::from_index(HL_EXPORT_COLOR.load(Ordering::Relaxed))
+}
 
 // ---- Buf ----
 
@@ -240,6 +304,17 @@ fn zlib_compress(data: &[u8]) -> Option<crate::zpieces::ZStream> {
     crate::zpieces::zlib_compress(data, 8)
 }
 
+/// stbi_write_png_to_mem on one 8-bit RGB plane (3 bytes a pixel, stride = w * 3).
+fn png_to_mem_rgb(rgb: &[u8], w: i32, h: i32) -> Option<StbBytes> {
+    let mut len: libc::c_int = 0;
+    // SAFETY: rgb holds h rows of w * 3 bytes, which stb reads for w x h three-component pixels.
+    let p = unsafe { crate::ffi_stb::stbi_write_png_to_mem(rgb.as_ptr(), w * 3, w, h, 3, &mut len) };
+    if p.is_null() {
+        return None;
+    }
+    Some(StbBytes { p, len: len as usize })
+}
+
 // ---- rendering helpers ----
 
 // Link boxes found on a rendered page (render_page_links).
@@ -281,12 +356,263 @@ fn color_picture(nb: &str, paper: PaperKind, w: i32, h: i32, keep: bool) -> Opti
     Some(pic)
 }
 
+/// Renders `p` (all layers) into both the gray canvas `c` and an 8-bit RGB plane, drawing every
+/// highlighter stroke (`s.tool == TOOL_HIGHLIGHTER`) as a translucent coloured multiply filter in
+/// `hl_rgb` while keeping all other ink grayscale and preserving draw order, overlays, erase strokes,
+/// scoped floor layers and any 3-channel RGB background picture (`pic_px`).
+/// Returns `None` on out-of-memory (falling back to normal gray rendering in `c`).
+fn render_page_color(p: &Page, dpi: f32, c: &mut Canvas, pic_px: Option<Vec<u8>>, hl_rgb: [u8; 3]) -> Option<Vec<u8>> {
+    let (w, h) = (p.w, p.h);
+    let full = Rect { x: 0, y: 0, w, h };
+    page_paper_render(c, p, full, dpi);
+
+    let npx = (w as usize) * (h as usize);
+    let mut rgb = match pic_px {
+        Some(v) if v.len() == npx * 3 => v,
+        _ => {
+            let mut v = Vec::new();
+            if v.try_reserve_exact(npx * 3).is_err() {
+                page_render_layers(c, p, full, dpi, PAGE_LAYER_ALL);
+                return None;
+            }
+            for &g in &c.px[..npx] {
+                v.push(g);
+                v.push(g);
+                v.push(g);
+            }
+            v
+        }
+    };
+
+    let has_pic_rgb = rgb.chunks_exact(3).zip(c.px.iter()).any(|(ch, &g)| ch[0] != g || ch[1] != g || ch[2] != g);
+    let has_erase = p.strokes.iter().any(|s| stroke_is_erase(s) && !is_floor_marker(s));
+    let paper_gray: Option<std::rc::Rc<Vec<u8>>> = if has_erase {
+        let mut pg = Vec::new();
+        if pg.try_reserve_exact(c.px.len()).is_err() {
+            page_render_layers(c, p, full, dpi, PAGE_LAYER_ALL);
+            return None;
+        }
+        pg.extend_from_slice(&c.px);
+        Some(std::rc::Rc::new(pg))
+    } else {
+        None
+    };
+    let paper_rgb: Option<Vec<u8>> = if has_erase && has_pic_rgb {
+        let mut pr = Vec::new();
+        if pr.try_reserve_exact(rgb.len()).is_err() {
+            page_render_layers(c, p, full, dpi, PAGE_LAYER_ALL);
+            return None;
+        }
+        pr.extend_from_slice(&rgb);
+        Some(pr)
+    } else {
+        None
+    };
+
+    // Scoped erase floor snapshots (lasso layers), only when the page has floor markers.
+    let floors = page_floors(p);
+    let fl = floors.as_deref();
+    let mut ug = [RECT_EMPTY; FLOOR_LAYERS];
+    let mut floor_gray: Vec<Option<std::rc::Rc<Vec<u8>>>> = if fl.is_some() { vec![None; FLOOR_LAYERS] } else { Vec::new() };
+    let mut floor_rgb: Vec<Option<Vec<u8>>> = if fl.is_some() { vec![None; FLOOR_LAYERS] } else { Vec::new() };
+    if fl.is_some() {
+        for (i, s) in p.strokes.iter().enumerate() {
+            let g = floor_of(p, fl, i) as usize;
+            if g != 0 {
+                ug[g] = rect_union(ug[g], rect_intersect(s.bbox, full));
+            }
+        }
+    }
+
+    // Precompute the 146-entry multiply transmittance table (0..=256 fixed point) for highlighter
+    // coverage on fresh white (255 down to highlighter ink 110: delta = 0..=145).
+    const HL_SPAN: f32 = 255.0 - 110.0;
+    let mut hl_lut = [[256u16; 3]; 146];
+    for delta in 1..=145usize {
+        let a = (delta as f32 / HL_SPAN).min(1.0);
+        let ac = 1.0 - (1.0 - a).powf(1.4);
+        for ch in 0..3 {
+            let t = 1.0 - ac * (1.0 - hl_rgb[ch] as f32 / 255.0);
+            hl_lut[delta][ch] = ((t * 256.0 + 0.5) as i32).clamp(0, 256) as u16;
+        }
+    }
+
+    let mut b = BrushState::default();
+    let mut before = Vec::<u8>::new();
+    for (i, s) in p.strokes.iter().enumerate() {
+        if let Some(fl) = fl {
+            if is_floor_marker(s) {
+                let g = s.ext[1] as usize;
+                if g != 0 && fl.at[g] == i as i32 && !rect_is_empty(ug[g]) {
+                    let q = ug[g];
+                    let mut fg = Vec::new();
+                    let mut fr = Vec::new();
+                    if fg.try_reserve_exact((q.w * q.h) as usize).is_ok() && fr.try_reserve_exact((q.w * q.h * 3) as usize).is_ok() {
+                        for y in q.y..q.y + q.h {
+                            let row = (y * c.stride + q.x) as usize;
+                            fg.extend_from_slice(&c.px[row..row + q.w as usize]);
+                            let rrow = ((y * w + q.x) * 3) as usize;
+                            fr.extend_from_slice(&rgb[rrow..rrow + (q.w * 3) as usize]);
+                        }
+                        floor_gray[g] = Some(std::rc::Rc::new(fg));
+                        floor_rgb[g] = Some(fr);
+                    }
+                }
+                continue;
+            }
+        }
+        if (s.tool.0 as u32) >= TOOL_COUNT as u32 {
+            continue;
+        }
+        let r = rect_intersect(s.bbox, full);
+        if rect_is_empty(r) {
+            continue;
+        }
+
+        if s.tool == TOOL_HIGHLIGHTER {
+            // Render this single highlighter stroke on a fresh white scratch canvas of size r to
+            // extract its exact per-pixel coverage (works for every tip variant: round, old vertical,
+            // and uniform vertical), then multiply-composite it onto rgb and also draw onto gray c.
+            let mut hc = Canvas::default();
+            if canvas_init(&mut hc, r.w, r.h) == 0 {
+                let mut hb = BrushState::default();
+                stroke_brush_begin(&mut hb, s, dpi, None, 0, 0, 0);
+                for pt in &s.pts {
+                    let mut q = *pt;
+                    q.x -= r.x as f32;
+                    q.y -= r.y as f32;
+                    brush_add(&mut hb, &mut hc, &q);
+                }
+                for ly in 0..r.h {
+                    let hrow = (ly * hc.stride) as usize;
+                    let rrow = (((r.y + ly) * w + r.x) * 3) as usize;
+                    for lx in 0..r.w {
+                        let v = hc.px[hrow + lx as usize];
+                        if v < 255 {
+                            let lut = hl_lut[(255 - v).min(145) as usize];
+                            let at = rrow + (lx * 3) as usize;
+                            rgb[at] = ((rgb[at] as u32 * lut[0] as u32 + 128) >> 8) as u8;
+                            rgb[at + 1] = ((rgb[at + 1] as u32 * lut[1] as u32 + 128) >> 8) as u8;
+                            rgb[at + 2] = ((rgb[at + 2] as u32 * lut[2] as u32 + 128) >> 8) as u8;
+                        }
+                    }
+                }
+                canvas_free(&mut hc);
+            }
+            canvas_set_clip(c, r);
+            stroke_brush_begin(&mut b, s, dpi, None, 0, 0, 0);
+            for pt in &s.pts {
+                brush_add(&mut b, c, pt);
+            }
+            continue;
+        }
+
+        // Snapshot gray canvas inside r before drawing this ink or erase stroke.
+        let rlen = (r.w * r.h) as usize;
+        before.clear();
+        if before.try_reserve(rlen).is_err() {
+            page_render_layers(c, p, full, dpi, PAGE_LAYER_ALL);
+            return None;
+        }
+        for ly in 0..r.h {
+            let row = ((r.y + ly) * c.stride + r.x) as usize;
+            before.extend_from_slice(&c.px[row..row + r.w as usize]);
+        }
+
+        if stroke_is_erase(s) {
+            let g = floor_of(p, fl, i) as usize;
+            let (rest, rx, ry, rstride) = if g != 0 {
+                let q = ug[g];
+                (floor_gray[g].clone(), q.x, q.y, q.w)
+            } else {
+                (paper_gray.clone(), 0, 0, c.stride)
+            };
+            canvas_set_clip(c, r);
+            stroke_brush_begin(&mut b, s, dpi, rest, rx, ry, rstride);
+            for pt in &s.pts {
+                brush_add(&mut b, c, pt);
+            }
+            for ly in 0..r.h {
+                let y = r.y + ly;
+                let brow = (ly * r.w) as usize;
+                let crow = (y * c.stride + r.x) as usize;
+                let rrow = ((y * w + r.x) * 3) as usize;
+                for lx in 0..r.w {
+                    let g0 = before[brow + lx as usize];
+                    let g1 = c.px[crow + lx as usize];
+                    if g1 <= g0 {
+                        continue;
+                    }
+                    let x = r.x + lx;
+                    let (tg, target) = if g != 0 {
+                        let q = ug[g];
+                        let fi = ((y - q.y) * q.w + (x - q.x)) as usize;
+                        let tg = floor_gray[g].as_deref().map_or(255, |v| v[fi]);
+                        let target = match floor_rgb[g].as_deref() {
+                            Some(fr) => [fr[fi * 3], fr[fi * 3 + 1], fr[fi * 3 + 2]],
+                            None => [tg, tg, tg],
+                        };
+                        (tg, target)
+                    } else {
+                        let pi = (y * w + x) as usize;
+                        let tg = paper_gray.as_deref().map_or(255, |v| v[pi]);
+                        let target = match paper_rgb.as_deref() {
+                            Some(pr) => [pr[pi * 3], pr[pi * 3 + 1], pr[pi * 3 + 2]],
+                            None => [tg, tg, tg],
+                        };
+                        (tg, target)
+                    };
+                    let at = rrow + (lx * 3) as usize;
+                    if g1 >= tg || tg <= g0 {
+                        rgb[at] = target[0];
+                        rgb[at + 1] = target[1];
+                        rgb[at + 2] = target[2];
+                    } else {
+                        let num = (g1 - g0) as i32;
+                        let den = (tg - g0) as i32;
+                        for ch in 0..3 {
+                            let diff = target[ch] as i32 - rgb[at + ch] as i32;
+                            let delta = if diff >= 0 { (diff * num + den / 2) / den } else { -((-diff * num + den / 2) / den) };
+                            rgb[at + ch] = (rgb[at + ch] as i32 + delta).clamp(0, 255) as u8;
+                        }
+                    }
+                }
+            }
+        } else {
+            // Regular ink stroke: darken rgb proportionally where gray darkened.
+            canvas_set_clip(c, r);
+            stroke_brush_begin(&mut b, s, dpi, None, 0, 0, 0);
+            for pt in &s.pts {
+                brush_add(&mut b, c, pt);
+            }
+            for ly in 0..r.h {
+                let y = r.y + ly;
+                let brow = (ly * r.w) as usize;
+                let crow = (y * c.stride + r.x) as usize;
+                let rrow = ((y * w + r.x) * 3) as usize;
+                for lx in 0..r.w {
+                    let g0 = before[brow + lx as usize];
+                    let g1 = c.px[crow + lx as usize];
+                    if g1 < g0 {
+                        let at = rrow + (lx * 3) as usize;
+                        for ch in 0..3 {
+                            rgb[at + ch] = ((rgb[at + ch] as u32 * g1 as u32 + (g0 as u32) / 2) / g0 as u32) as u8;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    canvas_set_clip(c, full);
+    Some(rgb)
+}
+
 /// One page drawn into c (its paper kind in `paper`, its links in `links`). With `color` asked for (the
-/// notebook PDF, all layers), a page whose picture has colour also gets `color`: the page as 8-bit RGB,
-/// the picture fitted to the page and the ink drawn over it as it darkens or lightens the gray paper
-/// under it; any other page leaves it None, and the gray canvas is the page. `read` is told the page's
-/// paper once the page is read, before anything of its picture is (the notebook PDF's cache takes the
-/// picture's stamp then).
+/// notebook PDF or full-page PNG, all layers), a page whose picture has colour OR that has highlighter
+/// strokes with a coloured highlighter export setting also gets `color`: the page as 8-bit RGB; any
+/// other page leaves it None, and the gray canvas is the page. `read` is told the page's paper once the
+/// page is read, before anything of its picture is (the notebook PDF's cache takes the picture's stamp
+/// then).
 #[allow(clippy::too_many_arguments)]
 fn render_page_links(
     nb: &NotebookInfo,
@@ -319,6 +645,8 @@ fn render_page_links(
     // A colour page's picture first, before the page's canvas: decoded once, its luma kept in the picture
     // cache for the gray page below (bgimage_render_color), so the decode never sits beside the canvases.
     let colour = color.is_some() && layers == PAGE_LAYER_ALL && paper_is_image(p.paper) && bgimage_channels(nb.id.as_str(), p.paper) == 3;
+    let hl_rgb = if color.is_some() && layers == PAGE_LAYER_ALL { export_highlighter_color().rgb() } else { None };
+    let has_hl = hl_rgb.is_some() && p.strokes.iter().any(|s| s.tool == TOOL_HIGHLIGHTER);
     let mut pic = None;
     let mut next_shares = false;
     if colour {
@@ -329,7 +657,6 @@ fn render_page_links(
         page_free(p);
         return -1;
     }
-    page_render_layers(c, &p, Rect { x: 0, y: 0, w: p.w, h: p.h }, dpi, layers);
     if let Some(paper) = paper {
         *paper = p.paper.0;
     }
@@ -337,20 +664,28 @@ fn render_page_links(
         links.n = nav_link_areas(links.nav, &p, nb.page_ids[index as usize], NAV_LINK_MIN_MM * dpi / 25.4, &mut links.links, &mut links.areas);
         links.doc = doclinks_targets(links.docs, &p, nb.page_ids[index as usize]);
     }
-    if let Some(color) = color {
-        *color = None;
-        if let Some(mut pic) = pic {
-            // The paper alone, as the gray page has it under its ink: where the page is the paper, the
-            // picture shows as it is; where ink changed it, the picture takes the same change.
-            let mut cp = Canvas::default();
-            if canvas_init(&mut cp, p.w, p.h) == 0 {
-                page_render_layers(&mut cp, &p, Rect { x: 0, y: 0, w: p.w, h: p.h }, dpi, PAGE_LAYER_PAPER);
-                ink_over_colour(&mut pic.px, &cp.px, &c.px);
-                *color = Some(std::mem::take(&mut pic.px));
-            } else {
-                bgimage_note_missing(); // (drawn gray for want of memory: not the page, never kept)
+    if has_hl {
+        let rgb = render_page_color(&p, dpi, c, pic.map(|b| b.px), hl_rgb.unwrap());
+        if let Some(color) = color {
+            *color = rgb;
+        }
+    } else {
+        page_render_layers(c, &p, Rect { x: 0, y: 0, w: p.w, h: p.h }, dpi, layers);
+        if let Some(color) = color {
+            *color = None;
+            if let Some(mut pic) = pic {
+                // The paper alone, as the gray page has it under its ink: where the page is the paper, the
+                // picture shows as it is; where ink changed it, the picture takes the same change.
+                let mut cp = Canvas::default();
+                if canvas_init(&mut cp, p.w, p.h) == 0 {
+                    page_render_layers(&mut cp, &p, Rect { x: 0, y: 0, w: p.w, h: p.h }, dpi, PAGE_LAYER_PAPER);
+                    ink_over_colour(&mut pic.px, &cp.px, &c.px);
+                    *color = Some(std::mem::take(&mut pic.px));
+                } else {
+                    bgimage_note_missing(); // (drawn gray for want of memory: not the page, never kept)
+                }
+                canvas_free(&mut cp);
             }
-            canvas_free(&mut cp);
         }
     }
     if colour && !next_shares {
@@ -361,11 +696,7 @@ fn render_page_links(
     0
 }
 
-fn render_page(nb: &NotebookInfo, index: i32, dpi: f32, layers: i32, c: &mut Canvas, paper: Option<&mut u32>) -> i32 {
-    render_page_links(nb, index, dpi, layers, c, paper, None, None, None)
-}
-
-/// One page rendered at full size (paper + ink) as an 8-bit grayscale PNG.
+/// One page rendered at full size (paper + ink) as an 8-bit PNG (RGB when coloured highlighter export is active on a highlighted page, otherwise grayscale).
 pub fn export_page_png(nb: &NotebookInfo, index: i32, dpi: f32, out: &mut Buf) -> i32 {
     export_page_png_ex(nb, index, dpi, PAGE_LAYER_ALL, 1, None, out)
 }
@@ -421,11 +752,58 @@ pub struct PageRender {
 pub fn export_page_png_ex(nb: &NotebookInfo, index: i32, dpi: f32, layers: i32, shrink: i32, info: Option<&mut PageRender>, out: &mut Buf) -> i32 {
     let mut c = Canvas::default();
     let mut paper: u32 = 0;
-    if index < 0 || index >= nb.npages() || shrink < 1 || render_page(nb, index, dpi, layers, &mut c, Some(&mut paper)) != 0 {
+    let mut color: Option<Vec<u8>> = None;
+    let want_color = layers == PAGE_LAYER_ALL && export_highlighter_color() != HighlighterColor::Gray;
+    if index < 0
+        || index >= nb.npages()
+        || shrink < 1
+        || render_page_links(nb, index, dpi, layers, &mut c, Some(&mut paper), None, if want_color { Some(&mut color) } else { None }, None) != 0
+    {
         return -1;
     }
     if let Some(info) = info {
         *info = PageRender { w: c.w, h: c.h, paper, ink: if layers == PAGE_LAYER_INK { dark_box(&c) } else { Rect { x: 0, y: 0, w: 0, h: 0 } } };
+    }
+    if let Some(mut rgb) = color {
+        let (mut w, mut h) = (c.w, c.h);
+        canvas_free(&mut c);
+        if shrink > 1 {
+            let (sw, sh) = (w / shrink, h / shrink);
+            if sw < 1 || sh < 1 {
+                return -1;
+            }
+            let mut s = Vec::new();
+            if s.try_reserve_exact((sw * sh * 3) as usize).is_err() {
+                return -1;
+            }
+            s.resize((sw * sh * 3) as usize, 255);
+            let n = shrink * shrink;
+            for y in 0..sh {
+                for x in 0..sw {
+                    let mut sum = [0i32; 3];
+                    for j in 0..shrink {
+                        let row = (((y * shrink + j) * w + x * shrink) * 3) as usize;
+                        for i in 0..shrink {
+                            let at = row + (i * 3) as usize;
+                            sum[0] += rgb[at] as i32;
+                            sum[1] += rgb[at + 1] as i32;
+                            sum[2] += rgb[at + 2] as i32;
+                        }
+                    }
+                    let dst = ((y * sw + x) * 3) as usize;
+                    s[dst] = ((sum[0] + n / 2) / n) as u8;
+                    s[dst + 1] = ((sum[1] + n / 2) / n) as u8;
+                    s[dst + 2] = ((sum[2] + n / 2) / n) as u8;
+                }
+            }
+            rgb = s;
+            w = sw;
+            h = sh;
+        }
+        let png = png_to_mem_rgb(&rgb, w, h);
+        drop(rgb);
+        let Some(png) = png else { return -1 };
+        return buf_append(out, png.as_slice());
     }
     if shrink > 1 {
         // whole shrink x shrink blocks from the top left; leftover edge pixels drop

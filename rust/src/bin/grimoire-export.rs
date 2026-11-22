@@ -65,6 +65,9 @@ fn run(args: Vec<String>) -> i32 {
     if store_init(root) != 0 || mkdir_p(out) != 0 {
         return 1;
     }
+    let mut settings = Settings::default();
+    settings_load(&mut settings);
+    export_set_highlighter_color(HighlighterColor::from_index(settings.highlighter_color));
     let dpi: f32 = 300.0;
     let mut nbs: Vec<NotebookInfo> = Vec::new();
     if store_list(&mut nbs) != 0 {

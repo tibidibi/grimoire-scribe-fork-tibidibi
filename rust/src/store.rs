@@ -225,6 +225,10 @@ pub struct Settings {
     /// at, by `pdfwork::Gamma`'s index (settings.ini `pdf_gamma`, `Gamma::NAMES`: absent at Off, the default; a value
     /// this build does not have is Off and is written back as it was).
     pub pdf_gamma: i32,
+    /// Colour the highlighter renders in when exporting PDFs, PNGs and ZIPs, by `export::HighlighterColor`'s
+    /// index (settings.ini `highlighter_color`, `HighlighterColor::NAMES`: absent at Gray, the default; an unknown
+    /// value acts as Gray and is written back as it was). Always grayscale on the Kindle's display.
+    pub highlighter_color: i32,
 }
 
 /// settings.ini files_sort's values, by Settings.files_sort (2.2).
@@ -5409,6 +5413,8 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"recent_apps" => {
             s.recent_apps.set(&app_order_canonical(v));
         }
+        // Highlighter colour on export (PDFs, PNGs, ZIPs), read strictly by name
+        b"highlighter_color" => s.highlighter_color = keep_named("highlighter_color", v, &crate::export::HighlighterColor::NAMES),
         // 2.2: the home folder (issue #160), read strictly (home.rs). A value that names no home is not used and
         // not kept: home is Notebooks, the Library says so once, and the next save leaves the line out. (The
         // value is never logged: it may hold a name.)
@@ -5835,6 +5841,8 @@ pub fn settings_save(s: &Settings) -> i32 {
     } else {
         put(&mut b, "recent_apps", s.recent_apps.as_str());
     }
+    let hc = crate::export::HighlighterColor::from_index(s.highlighter_color);
+    put_unless_default(&mut b, "highlighter_color", hc.name(), crate::export::HighlighterColor::Gray.name());
     // Lines this build does not know, as they were; but a pen.panel or touch.panel this build could
     // not read goes once the calibration's panel is recorded (written above in its place).
     let unknown = with(|st| st.g_set_unknown.clone());

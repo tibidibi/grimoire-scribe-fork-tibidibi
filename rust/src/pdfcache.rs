@@ -201,7 +201,8 @@ impl PdfCache {
         }
         let (mut w, mut h) = (0, 0);
         store_notebook_page_size(nb, &mut w, &mut h);
-        let version = fnv(GRIMOIRE_VERSION) ^ page_render_fingerprint();
+        let hl = export_highlighter_color() as u64;
+        let version = fnv(GRIMOIRE_VERSION) ^ page_render_fingerprint() ^ hl.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         Some(PdfCache {
             dir: format!("{}/{}", pdf_cache_root(), nb.id.as_str()),
             write: mode == PdfCacheMode::ReadWrite,

@@ -15,6 +15,36 @@ const H_PAD: i32 = 6;
 const H_ERASER_MODE: i32 = 7;
 /// The X at the top right: back to the screen Settings was opened over, closing all of Settings.
 const H_CLOSE: i32 = 8;
+/// The highlighter tab's colour strip (arg: export::HighlighterColor's index; settings.ini highlighter_color).
+const H_HL_COLOR: i32 = 10;
+
+/// The highlighter's colours by `export::HighlighterColor`'s index, as Pen feel's highlighter tab names them.
+pub static HL_COLOR_NAMES: [&str; 7] = [
+    // TRANSLATORS: Pen feel's highlighter tab: its Export color row's seven choices, in one strip (about 180 px
+    // each at 34 px in bold).
+    nc_("highlighter color", "Gray"),
+    nc_("highlighter color", "Yellow"),
+    nc_("highlighter color", "Green"),
+    nc_("highlighter color", "Blue"),
+    nc_("highlighter color", "Pink"),
+    nc_("highlighter color", "Orange"),
+    nc_("highlighter color", "Purple"),
+];
+
+/// Height Pen feel's highlighter tab keeps under its sliders for the Export color row (one line: name, strip).
+fn hl_color_h() -> i32 {
+    ui_px(100.0) + ui_px(20.0)
+}
+
+/// The highlighter's colour picked on Pen feel: saved, and exports use it from now on.
+fn pick_hl_color(a: &mut App, i: i32) {
+    let i = clampi(i, 0, HighlighterColor::COUNT as i32 - 1);
+    if a.settings.highlighter_color != i {
+        a.settings.highlighter_color = i;
+        settings_save(&a.settings);
+    }
+    export_set_highlighter_color(HighlighterColor::from_index(i));
+}
 
 /// The screen's state (pensettings.c's, which app.h keeps opaque): pensettings_init makes it, in a.ps.
 /// Its fields are the translator's, from the C struct, by the rules of PORTING.md.
@@ -446,7 +476,10 @@ fn draw_all(a: &mut App) {
     let mut y = st(a).readout.y + st(a).readout.h + ui_px(30.0);
     canvas_hline(&mut a.screen, m, aw - m, y, ui_px(3.0), 0);
     y += ui_px(16.0);
-    let avail = ah - y - ui_px(190.0); // (the foot: Reset tool, as Settings' pages leave it)
+    let mut avail = ah - y - ui_px(190.0); // (the foot: Reset tool, as Settings' pages leave it)
+    if tab == TOOL_HIGHLIGHTER {
+        avail -= hl_color_h();
+    }
     let mut count = 0;
     for p in pi.iter() {
         count += visible_param(p, tab) as i32;
@@ -477,6 +510,27 @@ fn draw_all(a: &mut App) {
         }
         y += rh;
         i += 1;
+    }
+    if tab == TOOL_HIGHLIGHTER {
+        // Its colour (settings.ini highlighter_color): the name, then the seven as one strip, the one in use dark, as
+        // the eraser's row has its two.
+        let cur = clampi(a.settings.highlighter_color, 0, HighlighterColor::COUNT as i32 - 1);
+        let App { screen: c, ps, .. } = &mut *a;
+        let s = ps.as_deref_mut().expect("Pen feel's state");
+        let row = Rect { x: m, y: y + ui_px(20.0), w: aw - 2 * m, h: ui_px(100.0) };
+        let name_w = row.w * 22 / 100;
+        // TRANSLATORS: Pen feel's highlighter tab: the name left of its colour strip (about 350 px at 44 px). The
+        // Kindle shows the highlighter in gray; exported PDFs, PNGs and ZIPs show it in the colour.
+        let name = tr("Export color:");
+        ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), Rect { x: row.x, y: row.y, w: name_w - ui_px(16.0), h: row.h }, name, 2, false, 0);
+        let strip = Rect { x: row.x + name_w, y: row.y, w: row.w - name_w, h: row.h };
+        let segs = crate::library::settings_strip(c, strip, HighlighterColor::COUNT as i32, cur);
+        for (i, r) in segs.iter().enumerate().take(HighlighterColor::COUNT) {
+            let on = i as i32 == cur;
+            ui_text(c, FontFace::Caps, ui_small_size(), ui_small_size(), rect_inflate(*r, -ui_px(8.0)), c_("highlighter color", HL_COLOR_NAMES[i]), 1, true, if on { 255 } else { 0 });
+            hits_add(&mut s.hits, *r, H_HL_COLOR, i as i32);
+        }
+        return;
     }
     if tab != TOOL_ERASER {
         return;
@@ -918,6 +972,9 @@ pub fn pensettings_event(a: &mut App, ev: &InEvent) {
             if tab == TOOL_ERASER {
                 a.settings.eraser_mode = 0;
             }
+            if tab == TOOL_HIGHLIGHTER {
+                pick_hl_color(a, 0);
+            }
             settings_save(&a.settings);
             draw_all(a);
             app_invalidate_all(a, RefreshMode::Ui);
@@ -927,6 +984,11 @@ pub fn pensettings_event(a: &mut App, ev: &InEvent) {
             draw_pad_frame(a);
             let r = rect_inflate(st(a).pad, ui_px(6.0));
             app_invalidate(a, r, RefreshMode::Ui);
+        }
+        H_HL_COLOR => {
+            pick_hl_color(a, h.arg);
+            draw_all(a);
+            app_invalidate_all(a, RefreshMode::Ui);
         }
         H_ERASER_MODE => {
             // Restore the test targets when changing what the eraser does to them.
@@ -993,6 +1055,10 @@ pub fn pensettings_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -
     if let Some(s) = s {
         if key == "tab" {
             csnprintf!(out, cap, "%s", app_probe_tool(s.tab).unwrap_or(""));
+            return 0;
+        }
+        if key == "hl_color" {
+            csnprintf!(out, cap, "%s", HighlighterColor::from_index(settings.highlighter_color).name());
             return 0;
         }
         if key == "slider_pending" {
@@ -1095,6 +1161,41 @@ mod tests {
         assert_eq!(on_disk.mirror_pdf, a.settings.mirror_pdf);
         assert!(!a.toast_visible);
         pensettings_free(&mut a);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // The highlighter tab has its colour strip under the sliders (they stay big enough to drag), a pick saves
+    // settings.ini's highlighter_color and sets the exports' colour; other tabs have no strip.
+    #[test]
+    fn the_highlighter_tab_picks_its_colour() {
+        let root = std::env::temp_dir().join(format!("grimoire-penset-hl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        let mut a = App { w: 1860, h: 2480, dpi: 300.0, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+        settings_default(&mut a.settings);
+        pensettings_init(&mut a);
+        st(&mut a).tab = TOOL_HIGHLIGHTER;
+        draw_all(&mut a);
+        let colours: Vec<Rect> = st(&mut a).hits.h.iter().filter(|h| h.id == H_HL_COLOR).map(|h| h.r).collect();
+        assert_eq!(colours.len(), HighlighterColor::COUNT);
+        let n = st(&mut a).nsliders as usize;
+        assert!(n > 0 && st(&mut a).slider_rows[..n].iter().all(|r| r.h >= ui_px(58.0)), "sliders still draggable");
+        let last = st(&mut a).slider_rows[n - 1];
+        assert!(colours.iter().all(|r| r.y >= last.y + last.h && r.y + r.h <= a.h - ui_px(150.0)), "under the sliders, above the foot");
+        pick_hl_color(&mut a, 1);
+        assert_eq!((a.settings.highlighter_color, export_highlighter_color()), (1, HighlighterColor::Yellow));
+        let ini = std::fs::read_to_string(root.join("settings.ini")).unwrap_or_default();
+        assert!(ini.lines().any(|l| l == "highlighter_color=yellow"), "{ini}");
+        pick_hl_color(&mut a, 0);
+        assert_eq!(export_highlighter_color(), HighlighterColor::Gray);
+        st(&mut a).tab = TOOL_PENCIL;
+        draw_all(&mut a);
+        assert!(!st(&mut a).hits.h.iter().any(|h| h.id == H_HL_COLOR), "only on the highlighter's tab");
+        pensettings_free(&mut a);
+        canvas_free(&mut a.screen);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
