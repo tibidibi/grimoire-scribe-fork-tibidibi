@@ -13,6 +13,39 @@ pub struct Canvas {
     pub stride: i32,
     /// all drawing is clipped to this AND to the canvas bounds
     pub clip: Rect,
+    /// Highlighter tint (colour panels only, see CANVAS_TINT): empty, or one byte per px. A pixel is
+    /// the highlighter's colour while tint[i] != 0 && tint[i] == px[i]: whatever draws over it later
+    /// (UI, ink, an eraser) changes px and so drops the tint without knowing about it.
+    pub tint: Vec<u8>,
+}
+
+/// On for a colour panel (set by the display at open): highlighter ink then tags the canvas it lands
+/// on (Canvas::tint), and blits carry the tags to the screen. Off, no canvas ever gets a tint plane.
+pub static CANVAS_TINT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Gives c a tint plane (all untinted) if it has none; false for a dry canvas.
+pub fn canvas_tint_alloc(c: &mut Canvas) -> bool {
+    if c.tint.is_empty() && !c.px.is_empty() {
+        c.tint = vec![0; c.px.len()];
+    }
+    !c.tint.is_empty()
+}
+
+/// Untints rect r of c (inside it).
+pub fn canvas_tint_clear(c: &mut Canvas, r: Rect) {
+    if c.tint.is_empty() {
+        return;
+    }
+    for y in r.y..r.y + r.h {
+        let at = (y * c.stride + r.x) as usize;
+        c.tint[at..at + r.w as usize].fill(0);
+    }
+}
+
+/// Whether pixel i of c shows the highlighter's colour.
+#[inline]
+pub fn canvas_tinted(c: &Canvas, i: usize) -> bool {
+    !c.tint.is_empty() && c.tint[i] != 0 && c.tint[i] == c.px[i]
 }
 
 /// allocates, fills white, clip = full. -1 when the memory is not there (the C's malloc failing:
@@ -25,8 +58,7 @@ pub fn canvas_init(c: &mut Canvas, w: i32, h: i32) -> i32 {
         return -1;
     }
     px.resize(n, 255u8);
-    *c = Canvas { px, w, h, stride: w, clip: Rect { x: 0, y: 0, w, h } ,
-    };
+    *c = Canvas { px, w, h, stride: w, clip: Rect { x: 0, y: 0, w, h }, tint: Vec::new() };
     0
 }
 pub fn canvas_free(c: &mut Canvas) {
@@ -49,6 +81,7 @@ pub fn canvas_fill(c: &mut Canvas, r: Rect, gray: u8) {
         let at = (y * c.stride + r.x) as usize;
         c.px[at..at + r.w as usize].fill(gray);
     }
+    canvas_tint_clear(c, r);
 }
 /// Outline of thickness t drawn inside r.
 pub fn canvas_rect_outline(c: &mut Canvas, r: Rect, t: i32, gray: u8) {
@@ -729,6 +762,11 @@ pub fn canvas_blit(dst: &mut Canvas, src: &Canvas, srect: Rect, dx: i32, dy: i32
         let to = (y * dst.stride + d.x) as usize;
         let from = (sy * src.stride + sx) as usize;
         dst.px[to..to + d.w as usize].copy_from_slice(&src.px[from..from + d.w as usize]);
+        if !src.tint.is_empty() && (!dst.tint.is_empty() || canvas_tint_alloc(dst)) {
+            dst.tint[to..to + d.w as usize].copy_from_slice(&src.tint[from..from + d.w as usize]);
+        } else if !dst.tint.is_empty() {
+            dst.tint[to..to + d.w as usize].fill(0);
+        }
     }
 }
 

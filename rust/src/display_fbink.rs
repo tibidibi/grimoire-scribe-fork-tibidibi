@@ -137,6 +137,10 @@ struct State {
     LH: i32,
     /// a colour panel: fast refreshes outside live ink wait for the driver's read
     g_mdp_wait: bool,
+    /// colour panel: the framebuffer byte of R, G and B (fb_var_screeninfo's offsets)
+    g_rgb_order: [usize; 3],
+    /// the highlighter colour (HighlighterColor index) and its fbpack_tint_lut, made at the first need
+    g_tint: Option<(i32, Box<FbTintLut>)>,
     last_fast_wait: bool,
     /// waits logged (the first few, for a tester's log)
     g_mdp_logged: i32,
@@ -207,6 +211,8 @@ impl State {
             LW: 0,
             LH: 0,
             g_mdp_wait: false,
+            g_rgb_order: [2, 1, 0],
+            g_tint: None,
             last_fast_wait: false,
             g_mdp_logged: 0,
             g_ink: LiveInk::default(),
@@ -905,6 +911,15 @@ pub fn display_open(w: &mut i32, h: &mut i32, dpi: &mut f32) -> i32 {
             lat_reset(s);
         }
         s.g_mdp_wait = st.has_color_panel && st.bpp == 32;
+        // The highlighter in colour (Canvas::tint). The channel bytes from the driver; FBInk's 32 bpp
+        // order (B G R A) when it says nothing usable.
+        let byte = |o: u32| if o % 8 == 0 && o < 32 { Some(o as usize / 8) } else { None };
+        if let (true, Some(r), Some(g), Some(b)) = (have_v, byte(v.red.offset), byte(v.green.offset), byte(v.blue.offset)) {
+            if r.max(g).max(b) < 3 && r != g && g != b && r != b {
+                s.g_rgb_order = [r, g, b];
+            }
+        }
+        crate::canvas::CANVAS_TINT.store(s.g_mdp_wait, std::sync::atomic::Ordering::Relaxed);
         if s.g_mdp_wait {
             qlog!("display: colour panel: fast refreshes other than live ink wait until the driver has read the frame");
         }
@@ -1048,8 +1063,21 @@ fn copy_row(st: &mut State, s: &Canvas, r: Rect, y: i32) -> bool {
     let previous_step = (fy1 - fy0) as isize * st.g_previous.stride as isize + (fx1 - fx0) as isize;
     let flip_px = if st.g_st.bpp == 8 { st.g_st.inverted_grayscale != st.g_invert } else { st.g_invert };
     let (bpp, live, known) = (st.g_st.bpp as i32, st.g_live, st.g_frame_known);
+    // The highlighter's colour (Canvas::tint) on a colour panel; its table made again when it changes.
+    let tint = if bpp == 32 && !s.tint.is_empty() {
+        export_highlighter_color().rgb().map(|rgb| {
+            let c = export_highlighter_color() as i32;
+            if st.g_tint.as_ref().is_none_or(|t| t.0 != c) {
+                st.g_tint = Some((c, fbpack_tint_lut(rgb, st.g_rgb_order)));
+            }
+            &s.tint[y as usize * s.stride as usize + r.x as usize..]
+        })
+    } else {
+        None
+    };
     let previous = if st.g_previous.px.is_empty() { None } else { Some(&mut st.g_previous.px[..]) };
     let shown = if st.g_shown.px.is_empty() { None } else { Some(&mut st.g_shown.px[..]) };
+    let tint = tint.map(|t| (t, &**st.g_tint.as_ref().map(|x| &x.1).unwrap()));
     fbpack_row_cached(
         &mut st.g_fb[..],
         off as usize,
@@ -1066,6 +1094,7 @@ fn copy_row(st: &mut State, s: &Canvas, r: Rect, y: i32) -> bool {
         flip_px,
         live,
         known,
+        tint,
     );
     true
 }
@@ -1334,6 +1363,10 @@ pub fn display_find_overwrite(screen: &Canvas, skip: Rect, where_: &mut Rect) ->
                 if rect_contains(skip, x, y) || rect_contains(s.g_live_area, x, y) || rect_contains(s.g_overlay, x, y) || rect_contains(s.g_status, x, y) {
                     continue;
                 }
+                // (a highlighter pixel in colour averages to another gray than the canvas's)
+                if canvas_tinted(screen, y as usize * screen.stride as usize + x as usize) {
+                    continue;
+                }
                 let want = screen.px[y as usize * screen.stride as usize + x as usize];
                 let have = fb_gray(s, x, y);
                 if (want as i32 - have as i32).abs() <= 24 {
@@ -1385,6 +1418,10 @@ pub fn display_band_overwritten(screen: &Canvas, band: Rect, skip: Rect) -> bool
         for y in (band.y + 2..band.y + band.h).step_by(6) {
             for x in (band.x + 2..band.x + band.w).step_by(6) {
                 if rect_contains(skip, x, y) || rect_contains(s.g_live_area, x, y) || rect_contains(s.g_overlay, x, y) || rect_contains(s.g_status, x, y) {
+                    continue;
+                }
+                // (a highlighter pixel in colour averages to another gray than the canvas's)
+                if canvas_tinted(screen, y as usize * screen.stride as usize + x as usize) {
                     continue;
                 }
                 let want = screen.px[y as usize * screen.stride as usize + x as usize];

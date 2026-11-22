@@ -136,7 +136,7 @@ fn scenario(out: &mut String, ti: usize, var: i32, dpi: f32, mode: i32, rep: u32
     let st = make_stroke(N, (77 + (ti as i32 * 31 + var * 7 + mode) as u32).wrapping_add(rep.wrapping_mul(1000003)));
     let mut c = Canvas::default();
     if mode == 5 {
-        c = Canvas { px: Vec::new(), w: CW, h: CH, stride: CW, clip: Rect::new(0, 0, CW, CH) };
+        c = Canvas { tint: Vec::new(), px: Vec::new(), w: CW, h: CH, stride: CW, clip: Rect::new(0, 0, CW, CH) };
     } else {
         check!(canvas_init(&mut c, CW, CH) == 0);
         if mode != 0 {

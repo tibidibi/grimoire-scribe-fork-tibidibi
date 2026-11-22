@@ -347,7 +347,7 @@ fn dense_erase_bench() {
         let t0 = Instant::now();
         page_render(&mut c, &q, whole(&q), DPI);
         let alone = ms(t0);
-        let mut none = Canvas { px: Vec::new(), w: p.w, h: p.h, stride: p.w, clip: whole(&p) };
+        let mut none = Canvas { tint: Vec::new(), px: Vec::new(), w: p.w, h: p.h, stride: p.w, clip: whole(&p) };
         let t0 = Instant::now();
         for s in &q.strokes {
             let mut b = BrushState::default();

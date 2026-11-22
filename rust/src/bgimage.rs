@@ -45,6 +45,7 @@ pub fn bgimage_render(c: &mut Canvas, nb: &str, k: PaperKind, region: Rect) {
         draw(|d| d.missing = true);
         return;
     };
+    canvas_tint_clear(c, r); // (the picture is copied in below, past canvas_fill)
     // The pens are read every 64 rows of a whole page's picture, and after a fitted one (work_pump,
     // common.h).
     if img.w == c.w && img.h == c.h {

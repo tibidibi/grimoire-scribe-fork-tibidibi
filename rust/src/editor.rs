@@ -2116,6 +2116,29 @@ fn blit_view(a: &mut App, r: Rect) {
     } else {
         blit_canvas(screen, &s.page_canvas, s.zoom, s.ox, s.oy, r);
     }
+    blit_tint(screen, &s.page_canvas, s.zoom, s.ox, s.oy, r);
+}
+
+// After either blit above: the highlighter tint (Canvas::tint, colour panels only) of the screen
+// rect r, taken from pc's nearest pixel. A page with no tint clears the rect's; gray panels never
+// get here with one.
+fn blit_tint(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f32, r: Rect) {
+    if pc.tint.is_empty() {
+        canvas_tint_clear(screen, r);
+        return;
+    }
+    if rect_is_empty(r) || zoom <= 0.0 || !canvas_tint_alloc(screen) {
+        return;
+    }
+    let ix: Vec<i32> = (r.x..r.x + r.w).map(|x| ((x as f32 + 0.5) / zoom + ox).floor() as i32).collect();
+    for y in r.y..r.y + r.h {
+        let py = ((y as f32 + 0.5) / zoom + oy).floor() as i32;
+        let at = (y * screen.stride + r.x) as usize;
+        for (i, &sx) in ix.iter().enumerate() {
+            let on = py >= 0 && py < pc.h && sx >= 0 && sx < pc.w && canvas_tinted(pc, (py * pc.stride + sx) as usize);
+            screen.tint[at + i] = if on { screen.px[at + i] } else { 0 };
+        }
+    }
 }
 
 /// The least zoom a view draws a paper of rulings at its own scale (view_rules). The views below 100% are the whole
@@ -3538,6 +3561,7 @@ fn compose(a: &mut App, r: Rect) {
             blit_canvas_ruled(screen, pc, paper, s.paper.stride, k, dpi, zoom, ox, oy, r);
         } else {
             blit_canvas(screen, pc, zoom, ox, oy, r);
+            blit_tint(screen, pc, zoom, ox, oy, r);
         }
     } else if view_identity(a) {
         let App { screen, ed, .. } = a;
@@ -4849,7 +4873,7 @@ fn page_paper(s: &mut EditorState, dpi: f32) -> bool {
         match kept {
             // (the same size: another one freed it above; canvas_init's stride is the width)
             Some(px) if px.len() == (s.pgw.max(0) as usize) * (s.pgh.max(0) as usize) => {
-                c = Canvas { px, w: s.pgw, h: s.pgh, stride: s.pgw, clip: Rect { x: 0, y: 0, w: s.pgw, h: s.pgh ,
+                c = Canvas { tint: Vec::new(), px, w: s.pgw, h: s.pgh, stride: s.pgw, clip: Rect { x: 0, y: 0, w: s.pgw, h: s.pgh ,
                     } ,
                 };
             }

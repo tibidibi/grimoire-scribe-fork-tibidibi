@@ -266,7 +266,7 @@ pub fn stroke_mark_tiles(m: &mut TileMask, s: &Stroke, dpi: f32) {
     if (s.tool.0 as u32) >= TOOL_COUNT as u32 {
         return; // (never drawn)
     }
-    let mut none = Canvas { px: Vec::new(), w: m.w, h: m.h, stride: m.w, clip: Rect { x: 0, y: 0, w: m.w, h: m.h } };
+    let mut none = Canvas { tint: Vec::new(), px: Vec::new(), w: m.w, h: m.h, stride: m.w, clip: Rect { x: 0, y: 0, w: m.w, h: m.h } };
     let mut b = BrushState::default();
     stroke_brush_begin(&mut b, s, dpi, None, 0, 0, 0);
     b.dry = true;
@@ -714,7 +714,7 @@ fn pieces_of<'a>(ps: &'a mut Pieces, i: usize) -> Option<&'a [Piece]> {
     let s: &Stroke = &p.strokes[i];
     let span = mm_to_px(16.0, ps.dpi);
     // no pixels: dry
-    let mut none = Canvas { px: Vec::new(), w: p.w, h: p.h, stride: p.w, clip: Rect { x: 0, y: 0, w: p.w, h: p.h } };
+    let mut none = Canvas { tint: Vec::new(), px: Vec::new(), w: p.w, h: p.h, stride: p.w, clip: Rect { x: 0, y: 0, w: p.w, h: p.h } };
     let mut b = BrushState::default();
     stroke_brush_begin(&mut b, s, ps.dpi, None, 0, 0, 0);
     b.dry = true;

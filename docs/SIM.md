@@ -388,7 +388,11 @@ clears it between runs.
 `GRIMOIRE_SIM_DEVICE_NAME=NAME` makes the simulator a platform whose device is called NAME: every
 text that is looked up says NAME where it says Kindle (i18n.rs, the device's name), and Settings >
 System > About shows NAME as its title, where it says This computer without the hook
-(z_device_name_3_about). The scenario harness clears it between runs.
+(z_device_name_3_about).
+`GRIMOIRE_SIM_COLOR=1` makes it a color panel (the Scribe Colorsoft's 32 bpp, B G R A): the highlighter
+is drawn in its colour (docs/DESIGN.md, Rendering), the panel is packed by fbpack as display_fbink does,
+`shot` writes it in colour (RGB), and `display.color.X.Y.W.H` counts its coloured pixels. The scenario
+harness clears it between runs.
 `GRIMOIRE_TOUCH_TUNE=v1` selects the old tuning table; otherwise the simulator and runner use
 the provisional `TG_TUNE`. The scenario harness clears both hooks between runs. Synthetic
 shapes and `tests/fixtures/touch/synthetic.txt` are regression inputs, not owner evidence.
@@ -773,6 +777,7 @@ shows what the app holds.
 | `display.presents` | the refreshes sent since this key was last checked, in order, each its mode (`fast`, `ui`, `full`, or `clean`: a flash of that rect alone, display.rs) and `x y w h`, joined by `, ` (`fast 50 1510 1760 120, fast 138 1970 167 150`), with `, and N more` past the eighth; empty for none. The check starts the count again, so `expect display.presents not -1` only starts it. The launch's two repaints are among them, each a `ui` of the whole screen, 1.2 s and 3.5 s after the start (mainloop.rs): a scenario that checks a stretch with `is` begins with `wait 3600`, past both, or a slower machine reaches the second one inside the stretch (tests/scenarios/z_pages_find_over.qs, issue #93) |
 | `display.unasked` | how many of the refreshes sent since this key was last checked went with `display_unasked` (display.rs): a refresh nobody asked for, flushed alone as a `ui` (Files' Covers tiles as their previews arrive, a widget frame's timed redraw), never one with anything a tap, a key or the pen asked for in it, nor the cleaning `full`. The check starts the count again, so `expect display.unasked not -1` only starts it (tests/scenarios/files_43_covers_unasked.qs, z_widget_unasked.qs) |
 | `display.stale.X.Y.W.H` | how many pixels of that screen rect the simulated panel shows other than the app's screen holds them now: grays a fast refresh left dithered, or a change never sent. `0` where every change went out and settled. Keep the rect clear of the toast and the clock corner, which the panel shows over the screen |
+| `display.color.X.Y.W.H` | how many pixels of that screen rect the simulated color panel (`GRIMOIRE_SIM_COLOR=1`) shows in colour, one channel more than 24 off another (the highlighter's); `-1` (unknown) without a color panel or for anything but exactly four numbers |
 | `display.dark.X.Y.W.H` | how many pixels of that screen rect the simulated panel shows darker than mid-gray, the colors as drawn (Invert colors undone): what a person sees there, the page's ink and whatever is drawn over it (2.2: a selection's halo is never drawn over erased ink, tests/scenarios/z_lasso_23_erased_marks.qs). A fast refresh shows the paper's gray rules dark until a grays refresh settles them (the eraser's, the lasso's preview): keep the rect between rules then, or wait. Keep it clear of the toast and the clock corner. `-1` (unknown) for anything but exactly four numbers, and while the panel and the app's screen differ in size (turned sideways) |
 
 The `editor.` and `library.` keys answer on any screen: the editor's describe the open notebook,

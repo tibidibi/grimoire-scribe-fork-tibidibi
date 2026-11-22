@@ -20,7 +20,7 @@ const H_HL_COLOR: i32 = 10;
 
 /// The highlighter's colours by `export::HighlighterColor`'s index, as Pen feel's highlighter tab names them.
 pub static HL_COLOR_NAMES: [&str; 7] = [
-    // TRANSLATORS: Pen feel's highlighter tab: its Export color row's seven choices, in one strip (about 180 px
+    // TRANSLATORS: Pen feel's highlighter tab: its Color row's seven choices, in one strip (about 180 px
     // each at 34 px in bold).
     nc_("highlighter color", "Gray"),
     nc_("highlighter color", "Yellow"),
@@ -31,7 +31,7 @@ pub static HL_COLOR_NAMES: [&str; 7] = [
     nc_("highlighter color", "Purple"),
 ];
 
-/// Height Pen feel's highlighter tab keeps under its sliders for the Export color row (one line: name, strip).
+/// Height Pen feel's highlighter tab keeps under its sliders for the Color row (one line: name, strip).
 fn hl_color_h() -> i32 {
     ui_px(100.0) + ui_px(20.0)
 }
@@ -520,8 +520,8 @@ fn draw_all(a: &mut App) {
         let row = Rect { x: m, y: y + ui_px(20.0), w: aw - 2 * m, h: ui_px(100.0) };
         let name_w = row.w * 22 / 100;
         // TRANSLATORS: Pen feel's highlighter tab: the name left of its colour strip (about 350 px at 44 px). The
-        // Kindle shows the highlighter in gray; exported PDFs, PNGs and ZIPs show it in the colour.
-        let name = tr("Export color:");
+        // highlighter's colour on a colour Kindle's screen and in exported PDFs, PNGs and ZIPs (gray on a gray Kindle).
+        let name = tr("Color:");
         ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), Rect { x: row.x, y: row.y, w: name_w - ui_px(16.0), h: row.h }, name, 2, false, 0);
         let strip = Rect { x: row.x + name_w, y: row.y, w: row.w - name_w, h: row.h };
         let segs = crate::library::settings_strip(c, strip, HighlighterColor::COUNT as i32, cur);

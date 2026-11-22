@@ -1263,7 +1263,7 @@ mod tests {
         paper_take_image_blank_count();
         // A region with no area draws nothing, counts nothing and leaves the clip as it was (drawing
         // itself is checked against the C, call for call, where the canvas is implemented).
-        let mut c = Canvas { px: vec![], w: 100, h: 100, stride: 100, clip: Rect::new(0, 0, 100, 100) };
+        let mut c = Canvas { tint: Vec::new(), px: vec![], w: 100, h: 100, stride: 100, clip: Rect::new(0, 0, 100, 100) };
         paper_render(&mut c, paper_image(PAPER_ROLE_TEMPLATE, 1), Rect::new(5, 5, 0, 0), 300.0);
         assert_eq!(paper_take_image_blank_count(), 0);
         assert_eq!(c.clip, Rect::new(0, 0, 100, 100));

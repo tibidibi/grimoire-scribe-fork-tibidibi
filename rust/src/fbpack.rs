@@ -17,7 +17,28 @@ static K_BAYER8: [u8; 64] = [
 /// previous_step]; None for no previous frame. Out-of-range offsets panic (a bounds check per
 /// pixel, which the C leaves to its caller).
 pub fn fbpack_row(dst: &mut [u8], dst_at: usize, step: isize, previous: Option<&mut [u8]>, previous_at: usize, previous_step: isize, src: &[u8], width: i32, x: i32, y: i32, bpp: i32, invert: bool, fast: bool, known: bool) {
-    fbpack_row_cached(dst, dst_at, step, previous, None, previous_at, previous_step, src, width, x, y, bpp, invert, fast, known);
+    fbpack_row_cached(dst, dst_at, step, previous, None, previous_at, previous_step, src, width, x, y, bpp, invert, fast, known, None);
+}
+
+/// A 32 bpp pixel's first three bytes for each gray a highlighter-tinted pixel can have, in the
+/// framebuffer's byte order: `order[c]` is the byte of channel c (R, G, B). On white it is the
+/// export's multiply (export.rs, render_page_color: gray 255 down to the highlighter's ink 110 is its
+/// coverage); darker grays (ink under the highlighter) scale the full colour toward black.
+pub type FbTintLut = [[u8; 3]; 256];
+pub fn fbpack_tint_lut(rgb: [u8; 3], order: [usize; 3]) -> Box<FbTintLut> {
+    let mut lut = Box::new([[0u8; 3]; 256]);
+    let full = |g: i32, ch: usize| -> f32 {
+        let a = ((255 - g) as f32 / 145.0).min(1.0);
+        let ac = 1.0 - (1.0 - a).powf(1.4);
+        255.0 * (1.0 - ac * (1.0 - rgb[ch] as f32 / 255.0))
+    };
+    for g in 0..256i32 {
+        for ch in 0..3 {
+            let v = if g >= 110 { full(g, ch) } else { full(110, ch) * g as f32 / 110.0 };
+            lut[g as usize][order[ch]] = (v + 0.5).clamp(0.0, 255.0) as u8;
+        }
+    }
+    lut
 }
 
 #[inline]
@@ -69,6 +90,9 @@ pub fn fbpack_row_cached(
     invert: bool,
     fast: bool,
     known: bool,
+    // 32 bpp only: the source row's highlighter tint (Canvas::tint, indexed like src) and its colours.
+    // Fast (DU) frames are black and white: they stay gray, and the settle after them colours.
+    tint: Option<(&[u8], &FbTintLut)>,
 ) {
     if width <= 0 || (bpp != 8 && bpp != 32) {
         return;
@@ -264,11 +288,17 @@ pub fn fbpack_row_cached(
         if let Some(sh) = shown.as_deref_mut() {
             sh[pi] = out;
         }
-        dst[p] = out;
         if bpp == 32 {
-            dst[p + 1] = out;
-            dst[p + 2] = out;
-            dst[p + 3] = 255;
+            let c = match tint {
+                Some((t, lut)) if !fast && t[i] != 0 && t[i] == src[i] => {
+                    let c = lut[src[i] as usize];
+                    if invert { [255 - c[0], 255 - c[1], 255 - c[2]] } else { c }
+                }
+                _ => [out; 3],
+            };
+            dst[p..p + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+        } else {
+            dst[p] = out;
         }
     }
 }

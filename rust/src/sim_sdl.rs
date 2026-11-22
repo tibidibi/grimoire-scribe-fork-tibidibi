@@ -132,6 +132,10 @@ struct State {
     sim_invert: bool,
     /// what the simulated panel shows
     eink: Vec<u8>,
+    /// GRIMOIRE_SIM_COLOR=1: a colour panel (the Scribe Colorsoft's 32 bpp, B G R A), packed by
+    /// fbpack as display_fbink does, beside eink; empty otherwise. Its tint table, made for a colour.
+    rgb: Vec<u8>,
+    rgb_tint: Option<(i32, Box<FbTintLut>)>,
     stats: [i32; 4],
     ink_frames: i32,
     area: [i64; 4],
@@ -275,6 +279,8 @@ impl Default for State {
             presented: false,
             sim_invert: false,
             eink: Vec::new(),
+            rgb: Vec::new(),
+            rgb_tint: None,
             stats: [0; 4],
             ink_frames: 0,
             area: [0; 4],
@@ -954,6 +960,7 @@ pub fn display_open(w: &mut i32, h: &mut i32, dpi: &mut f32) -> i32 {
         st.headless = std::env::var_os("GRIMOIRE_SCRIPT").is_some();
         let Some(eink) = white_panel(st.w, st.h) else { return false };
         st.eink = eink;
+        sim_color_panel(st);
         *w = st.w;
         *h = st.h;
         true
@@ -1026,6 +1033,26 @@ pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
                 }
             }
         }
+        if !st.rgb.is_empty() {
+            // As display_fbink's copy_row does on a 32 bpp panel (its default byte order, no rotation).
+            let col = export_highlighter_color();
+            let lut = match (col.rgb(), screen.tint.is_empty()) {
+                (Some(rgb), false) => {
+                    if st.rgb_tint.as_ref().is_none_or(|t| t.0 != col as i32) {
+                        st.rgb_tint = Some((col as i32, fbpack_tint_lut(rgb, [2, 1, 0])));
+                    }
+                    st.rgb_tint.as_ref().map(|t| &*t.1)
+                }
+                _ => None,
+            };
+            for y in r.y..r.y + r.h {
+                let at = y as usize * screen.stride as usize + r.x as usize;
+                fbpack_row_cached(
+                    &mut st.rgb, (y as usize * w + r.x as usize) * 4, 4, None, None, 0, 1, &screen.px[at..], r.w, r.x, y, 32,
+                    invert, mode == RefreshMode::Fast, false, lut.map(|l| (&screen.tint[at..], l)),
+                );
+            }
+        }
     });
 }
 
@@ -1042,6 +1069,14 @@ pub(crate) fn display_probe_read(key: &str) -> Option<String> {
     with(|st| st.display_probe(key.as_bytes(), &mut got, GOT_CAP)).then_some(got)
 }
 
+// GRIMOIRE_SIM_COLOR=1 (docs/SIM.md): a colour panel, so highlighter ink is tinted (CANVAS_TINT) and
+// st.rgb packed as on a Colorsoft.
+fn sim_color_panel(st: &mut State) {
+    let on = std::env::var("GRIMOIRE_SIM_COLOR").is_ok_and(|v| v == "1");
+    crate::canvas::CANVAS_TINT.store(on, std::sync::atomic::Ordering::Relaxed);
+    st.rgb = if on { vec![255; (st.w * st.h * 4) as usize] } else { Vec::new() };
+}
+
 pub fn display_wait() {}
 
 pub fn display_set_orientation(quarter_turns: i32, w: &mut i32, h: &mut i32) {
@@ -1054,6 +1089,7 @@ pub fn display_set_orientation(quarter_turns: i32, w: &mut i32, h: &mut i32) {
         st.eink = Vec::new();
         // (a failed malloc leaves no panel, as in the C: the next present or shot then ends the run)
         st.eink = white_panel(st.w, st.h).unwrap_or_default();
+        sim_color_panel(st);
         *w = st.w;
         *h = st.h;
     });
@@ -1495,6 +1531,9 @@ fn probe_rect(rest: &[u8]) -> Option<Rect> {
 /// or a panel, while the panel and the app's screen differ in size (turned sideways), or for a key that is not
 /// exactly four numbers.
 fn display_dark(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usize) -> bool {
+    if let Some(rest) = key.strip_prefix(b"display.color.") {
+        return display_color(rest, out, cap);
+    }
     let Some(rest) = key.strip_prefix(b"display.dark.") else { return false };
     let Some(a) = a else { return false };
     let Some(want) = probe_rect(rest) else { return false };
@@ -1510,6 +1549,27 @@ fn display_dark(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usize) -
                 let shown = st.eink[y as usize * ew as usize + x as usize];
                 let shown = if st.sim_invert { 255 - shown } else { shown };
                 n += (shown < 128) as i64;
+            }
+        }
+        csnprintf!(out, cap, "%lld", n);
+        true
+    })
+}
+
+/// "display.color.X.Y.W.H": how many pixels of that rect the simulated colour panel (GRIMOIRE_SIM_COLOR=1)
+/// shows in colour, a channel more than 24 off another; -1 (unknown) without a colour panel.
+fn display_color(rest: &[u8], out: &mut String, cap: usize) -> bool {
+    let Some(want) = probe_rect(rest) else { return false };
+    with(|st| {
+        if st.rgb.is_empty() {
+            return false;
+        }
+        let r = rect_intersect(want, Rect { x: 0, y: 0, w: st.w, h: st.h });
+        let mut n = 0i64;
+        for y in r.y..r.y + r.h {
+            for x in r.x..r.x + r.w {
+                let p = &st.rgb[(y as usize * st.w as usize + x as usize) * 4..][..3];
+                n += (p.iter().max().unwrap() - p.iter().min().unwrap() > 24) as i64;
             }
         }
         csnprintf!(out, cap, "%lld", n);
@@ -1805,7 +1865,17 @@ impl State {
         // (mkdir_p takes a str: a GRIMOIRE_SHOTS in bytes that are not UTF-8 reaches it with U+FFFD)
         mkdir_p(&String::from_utf8_lossy(dir));
         // The panel state (with DU thresholding where it applies) is what a user would see.
-        write_png(&path, self.w, self.h, &self.eink);
+        if self.rgb.is_empty() {
+            write_png(&path, self.w, self.h, &self.eink);
+        } else {
+            // A colour panel's shot is in colour (its B G R A to R G B).
+            let rgb: Vec<u8> = self.rgb.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+            let Ok(cpath) = CString::new(path.clone()) else { return };
+            // SAFETY: cpath is NUL-terminated; rgb holds w * h * 3 bytes, read as h rows of 3 * w.
+            unsafe {
+                crate::ffi_stb::stbi_write_png(cpath.as_ptr(), self.w, self.h, 3, rgb.as_ptr() as *const libc::c_void, self.w * 3);
+            }
+        }
         err(&bformat("shot: %s\n", &[B::S(&path)]));
     }
 }

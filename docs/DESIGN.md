@@ -151,6 +151,23 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   `live_ink_mark`, `live_ink_frame`: those sent while a stroke is drawn, and the first within 100
   ms of its end), shared by display_fbink.c and sim_sdl.c, which reports it to scripts
   (`display.last_fast`). A new display.h backend must define `display_live_ink`.
+- The highlighter in colour on a color panel (Pen feel's highlighter tab, its Color row; settings.ini
+  `highlighter_color`). The screen path stays one gray byte a pixel; beside it a canvas may have a
+  tint plane (`Canvas::tint`), allocated only on a color panel at 32 bpp (`CANVAS_TINT`, set at
+  display open) and only once highlighter ink lands on it, so a gray panel never has one and packs
+  byte for byte as before, at the same speed. The brush's one ink write (`put_px`) tags each pixel a
+  highlighter dab inks with the gray it leaves there. A pixel is in colour while its tag is that
+  pixel's gray: anything drawn over it later (UI, a pen, the eraser) changes the gray and so drops
+  the colour without knowing about tints. `canvas_fill` clears tags; `canvas_blit` carries them (so
+  compose, settle, saved-and-restored screen parts and the Links bar's page follow), and `blit_tint` takes them through the zoomed
+  and panned blits (from the page's nearest pixel). `fbpack_row_cached` turns a tagged pixel's gray
+  into the colour (`fbpack_tint_lut`: on white the export's multiply, darker grays toward black) in
+  the driver's channel order (fb_var_screeninfo's offsets, else FBInk's B G R A). FAST (DU) frames
+  are black and white and stay gray: live highlighter ink takes its colour at the grayscale settle.
+  The screen guard's readback skips tagged pixels (their colour averages to another gray). The
+  simulator has a color panel too (`GRIMOIRE_SIM_COLOR=1`, docs/SIM.md;
+  tests/scenarios/z_highlighter_screen_color.qs). Not yet seen on a Colorsoft: the channel order,
+  how the driver maps these colours to its colour filter, and whether GL16 settles show them.
 - Toasts are never stored in `App.screen`: `app_flush` overlays one just for the refresh and puts
   the pixels under it straight back (while Live view is on it draws the toast again, with alpha, for
   the browser: Live view, below). `App.toast_floor` keeps them clear of a screen's controls:

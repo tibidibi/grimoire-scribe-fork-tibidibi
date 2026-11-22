@@ -332,6 +332,7 @@ fn frame_cached(memory: &mut [u8], previous: &mut [u8], shown: &mut [u8], src: &
             invert,
             fast,
             known,
+            None,
         );
     }
 }
@@ -430,4 +431,36 @@ fn test_fbpack() {
     run!(pen_refreshes_keep_coordinate_processing_at_every_edge);
     run!(cached_shadow_matches_fbpack_row_without_reading_fb);
     done();
+}
+
+// The highlighter's colour on a 32 bpp panel (Canvas::tint): a tinted pixel (tint == its gray) gets
+// the table's bytes, in the order given; any other stays v v v ff. Fast (DU) frames and 8 bpp ignore it.
+#[test]
+fn tint_colours_32bpp_only() {
+    let yellow = [255u8, 228, 0];
+    let lut = fbpack_tint_lut(yellow, [2, 1, 0]); // B G R, FBInk's order
+    check!(lut[255] == [255, 255, 255]);
+    check!(lut[110] == [0, 228, 255]);
+    check!(lut[55] == [0, 114, 128]); // ink under it: the colour toward black
+    let rgb = fbpack_tint_lut(yellow, [0, 1, 2]);
+    check!(rgb[110] == yellow);
+
+    let src = [110u8, 110, 200, 30, 255];
+    let tint = [110u8, 0, 180, 30, 255]; // tinted, untinted, stale (drawn over), tinted, tinted
+    let pack = |bpp: i32, invert: bool, fast: bool, t: Option<(&[u8], &FbTintLut)>| {
+        let mut dst = vec![7u8; 5 * 4];
+        fbpack_row_cached(&mut dst, 0, (bpp / 8) as isize, None, None, 0, 1, &src, 5, 0, 0, bpp, invert, fast, false, t);
+        dst
+    };
+    let got = pack(32, false, false, Some((&tint, &lut)));
+    let want: Vec<u8> = [lut[110], [110; 3], [200; 3], lut[30], [255; 3]].iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect();
+    check!(got == want);
+    let inv = pack(32, true, false, Some((&tint, &lut)));
+    check!(inv[..4] == [255, 27, 0, 255]);
+    check!(inv[4..8] == [145, 145, 145, 255]);
+    // Without a tint, and on gray panels, byte for byte as before.
+    check!(pack(32, false, false, None) == pack(32, false, false, Some((&[0; 5], &lut))));
+    check!(pack(8, false, false, Some((&tint, &lut))) == pack(8, false, false, None));
+    check!(pack(8, true, true, Some((&tint, &lut))) == pack(8, true, true, None));
+    check!(pack(32, false, true, Some((&tint, &lut))) == pack(32, false, true, None));
 }

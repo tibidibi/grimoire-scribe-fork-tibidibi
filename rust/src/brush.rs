@@ -671,6 +671,8 @@ fn spacing_for(r: f32) -> f32 {
 // Where a dab's pixels go: ink deposited, or for an erase stroke the paper restored.
 struct DabTarget<'a> {
     ink: u8,
+    /// a highlighter dab on a colour panel: tag what it inks (Canvas::tint)
+    tint: bool,
     /// erase: None = white
     paper: Option<&'a [u8]>,
     x0: i32,
@@ -688,6 +690,10 @@ fn put_px<const ERASE: bool>(t: &mut DabTarget, c: &mut Canvas, x: i32, y: i32, 
     if !ERASE {
         // (stamp_as clips the dab's box to the canvas's clip, so every pixel here is inside it)
         canvas_deposit_px_in(c, x, y, t.ink, ad);
+        if t.tint {
+            let at = (y * c.stride + x) as usize;
+            c.tint[at] = c.px[at];
+        }
         return;
     }
     let at = (y * c.stride + x) as usize;
@@ -850,7 +856,8 @@ fn stamp_as<const ERASE: bool, const DRY: bool>(b: &mut BrushState, c: &mut Canv
     let edge_w = (r * lk.edge).max(0.9);
     // (the paper is shared with whoever made it: a count taken for the dab, not a copy)
     let paper_rc = b.paper.clone();
-    let mut tg = DabTarget { ink: lk.ink, paper: paper_rc.as_deref().map(|v| &v[..]), x0: b.paper_x0, y0: b.paper_y0, stride: b.paper_stride, restored: false };
+    let tint = !ERASE && b.tool == TOOL_HIGHLIGHTER && crate::canvas::CANVAS_TINT.load(Ordering::Relaxed) && canvas_tint_alloc(c);
+    let mut tg = DabTarget { ink: lk.ink, tint, paper: paper_rc.as_deref().map(|v| &v[..]), x0: b.paper_x0, y0: b.paper_y0, stride: b.paper_stride, restored: false };
     let seed = b.seed;
     let tooth: &[u8] = TOOTH.get_or_init(tooth_init);
     // A smooth dab's fully covered pixels all have the same opacity. Work out their

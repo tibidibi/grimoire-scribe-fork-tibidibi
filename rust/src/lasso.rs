@@ -843,7 +843,7 @@ pub fn stroke_tiles(s: &Stroke, dpi: f32, w: i32, h: i32) -> Vec<u32> {
     if (s.tool.0 as u32) >= TOOL_COUNT as u32 || w <= 0 || h <= 0 || !rect_overlaps(s.bbox, page) {
         return Vec::new();
     }
-    let mut none = Canvas { px: Vec::new(), w, h, stride: w, clip: page };
+    let mut none = Canvas { tint: Vec::new(), px: Vec::new(), w, h, stride: w, clip: page };
     let mut b = BrushState::default();
     stroke_brush_begin(&mut b, s, dpi, None, 0, 0, 0);
     b.dry = true;
@@ -1392,7 +1392,7 @@ pub fn stroke_dabs(s: &Stroke, dpi: f32) -> Vec<Dab> {
         return Vec::new();
     }
     let big = 1 << 22;
-    let mut none = Canvas { px: Vec::new(), w: big, h: big, stride: big, clip: Rect { x: -big, y: -big, w: 2 * big, h: 2 * big } };
+    let mut none = Canvas { tint: Vec::new(), px: Vec::new(), w: big, h: big, stride: big, clip: Rect { x: -big, y: -big, w: 2 * big, h: 2 * big } };
     let mut b = BrushState::default();
     stroke_brush_begin(&mut b, s, dpi, None, 0, 0, 0);
     b.dry = true;

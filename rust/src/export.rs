@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 // ---- Highlighter export colour ----
 
-/// The colour the highlighter renders in when exporting PDFs, PNGs and ZIPs (on the Kindle's e-ink
-/// display it is always grayscale). Persisted in settings.ini as `highlighter_color` by `NAMES`.
+/// The colour the highlighter renders in when exporting PDFs, PNGs and ZIPs, and on a colour Kindle's
+/// screen (Canvas::tint; a gray panel shows it gray). Persisted in settings.ini as `highlighter_color` by `NAMES`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HighlighterColor {
     #[default]
