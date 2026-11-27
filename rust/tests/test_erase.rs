@@ -1732,9 +1732,9 @@ fn erase_look_is_recorded() {
             page_render_layers(&mut c, &pg, band, DPI, PAGE_LAYER_INK);
             look(&cformat!("%s, %s, ink", paper, K_LOOK_KEY[v]), crc_rect(&c, band));
             if tex == TOOL_HIGHLIGHTER && !g_print() {
-                // the same white stroke drawn since 2.0.0-beta.5
+                // the same white stroke drawn since 2.0.0-beta.5 (vertical tip, variant 1)
                 let last = pg.strokes.len() - 1;
-                stroke_mark_tip(&mut pg.strokes[last]);
+                pg.strokes[last].ext[2] = TIP_HIGHLIGHTER_VERTICAL;
                 check!(stroke_tip(&pg.strokes[last]) == TIP_HIGHLIGHTER_VERTICAL);
                 page_render(&mut c, &pg, band, DPI);
                 look(&cformat!("%s, white highlighter, vertical tip", paper), crc_rect(&c, band));

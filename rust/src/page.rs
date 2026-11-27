@@ -589,12 +589,17 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, sk
             continue;
         };
         let mut next = -1; // the point b stands before
+        let mut keep_cov = None;
         for pc in pcs {
             if !rect_overlaps(pc.box_, r) {
                 continue;
             }
             if pc.first != next {
+                if next >= 0 {
+                    keep_cov = b.take_stroke_cov();
+                }
                 b = pc.b.clone();
+                b.restore_stroke_cov(keep_cov.take());
                 if stroke_is_erase(s) {
                     brush_set_erase(&mut b, rest.clone(), rx, ry, rstride);
                 }

@@ -417,6 +417,7 @@ does not know with the tip it gives that tool's new strokes.
 |---|---|---|---|
 | any | 0 | the tool's first tip, as every version drew it before variants | |
 | highlighter (4) | 1 | a fixed vertical broad edge | 1.2.0 to 2.0.0-beta.4 drew every highlighter stroke with it, old ones too; recorded on strokes since 2.0.0-beta.5, which draws variant 0 round again |
+| highlighter (4) | 2 | the vertical broad edge drawn like a felt marker | one pass is an even shade with no dab stripes; where the pen comes back over a spot, in the same stroke or another, it darkens it once more, toward the ink's gray. A lasso does not cut such a stroke |
 
 **Paper values** (u32). The top four bits name the namespace.
 

@@ -412,6 +412,75 @@ pub struct BrushState {
     /// after the dab) are pushed here (the exact-area lasso cuts a stroke at its own dabs, lasso.rs
     /// stroke_dabs). None = nothing kept (every draw).
     pub dab_log: Option<Vec<(PenSample, f32, f32, f32)>>,
+    /// Per-stroke coverage for marker strokes (TIP_HIGHLIGHTER_MARKER), allocated on the first
+    /// drawn dab: the dabs of one pass over a pixel never stack (no vertical dab stripes), and the
+    /// pen coming back over it starts a new layer on top. None for every other tool and dry brush.
+    stroke_cov: Option<Box<StrokeCov>>,
+    /// how far the pen has travelled in this stroke, at its last sample (px)
+    pub travel: f32,
+    /// how far it had travelled at the dab being drawn (px)
+    pub dab_at: f32,
+}
+
+const COV_TILE_SHIFT: i32 = 5; // 32 x 32 pixels per tile (8 KiB each)
+const COV_TILE: i32 = 1 << COV_TILE_SHIFT;
+const COV_TILE_LEN: usize = (COV_TILE * COV_TILE) as usize;
+const COV_EMPTY: u32 = u32::MAX;
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StrokeCov {
+    w: i32,
+    h: i32,
+    tw: i32,
+    dir: Vec<u32>,
+    tiles: Vec<Box<[CovPx; COV_TILE_LEN]>>,
+}
+
+/// One pixel of a marker stroke's current layer: the coverage it reached, the pixel under the
+/// layer, and how far the pen had travelled when a dab last covered it.
+#[derive(Clone, Copy, Debug, Default)]
+struct CovPx {
+    cov: u8,
+    base: u8,
+    at: f32,
+}
+
+impl StrokeCov {
+    fn ensure(&mut self, w: i32, h: i32) {
+        if self.w == w && self.h == h {
+            return;
+        }
+        let tw = (w + COV_TILE - 1) >> COV_TILE_SHIFT;
+        let th = (h + COV_TILE - 1) >> COV_TILE_SHIFT;
+        self.w = w;
+        self.h = h;
+        self.tw = tw;
+        self.dir.clear();
+        self.dir.resize((tw * th) as usize, COV_EMPTY);
+        self.tiles.clear();
+    }
+
+    #[inline(always)]
+    fn entry_mut(&mut self, x: i32, y: i32) -> &mut CovPx {
+        let di = ((y >> COV_TILE_SHIFT) * self.tw + (x >> COV_TILE_SHIFT)) as usize;
+        let mut ti = self.dir[di];
+        if ti == COV_EMPTY {
+            ti = self.tiles.len() as u32;
+            self.tiles.push(Box::new([CovPx::default(); COV_TILE_LEN]));
+            self.dir[di] = ti;
+        }
+        let pi = (((y & (COV_TILE - 1)) << COV_TILE_SHIFT) | (x & (COV_TILE - 1))) as usize;
+        &mut self.tiles[ti as usize][pi]
+    }
+}
+
+impl BrushState {
+    pub(crate) fn take_stroke_cov(&mut self) -> Option<Box<StrokeCov>> {
+        self.stroke_cov.take()
+    }
+    pub(crate) fn restore_stroke_cov(&mut self, cov: Option<Box<StrokeCov>>) {
+        self.stroke_cov = cov;
+    }
 }
 
 /// Tip variants (a stroke's ext[2], low 4 bits; docs/FORMAT.md): 0 is a tool's first tip, the one
@@ -420,17 +489,21 @@ pub struct BrushState {
 pub const TIP_FIRST: u8 = 0;
 /// the highlighter's fixed vertical edge (1.2.0; its first tip is round)
 pub const TIP_HIGHLIGHTER_VERTICAL: u8 = 1;
+/// the highlighter's vertical edge drawn like a felt marker: one pass is an even shade (no dab
+/// stripes), and every time the pen comes back over a spot, in the same stroke or another, it darkens
+/// it once more, toward the ink's own gray
+pub const TIP_HIGHLIGHTER_MARKER: u8 = 2;
 /// The tip this version gives new strokes of tool t.
 pub fn brush_tip_current(t: ToolKind) -> u8 {
     if t == TOOL_HIGHLIGHTER {
-        TIP_HIGHLIGHTER_VERTICAL
+        TIP_HIGHLIGHTER_MARKER
     } else {
         TIP_FIRST
     }
 }
 /// Whether this version knows tip variant v of tool t (it draws an unknown one with the current tip).
 pub fn brush_tip_known(t: ToolKind, v: u8) -> bool {
-    v == TIP_FIRST || (t == TOOL_HIGHLIGHTER && v == TIP_HIGHLIGHTER_VERTICAL)
+    v == TIP_FIRST || (t == TOOL_HIGHLIGHTER && (v == TIP_HIGHLIGHTER_VERTICAL || v == TIP_HIGHLIGHTER_MARKER))
 }
 
 // Per-tool look that is not user-tweakable.
@@ -456,6 +529,8 @@ struct ToolLook {
     /// italic: an ellipse at a fixed 40 degrees (fountain pen); broad edge: a
     /// square-cut flat nib turned by the pen's lean (calligraphy)
     nib: NibKind,
+    /// felt marker: dabs of one pass never stack, each new pass darkens (TIP_HIGHLIGHTER_MARKER)
+    marker: bool,
     // Graphite only (pencils use the defaults):
     /// tooth sampled at twice the scale: clumpy charcoal grit
     coarse: bool,
@@ -482,14 +557,16 @@ fn look_of(t: ToolKind, tip: u8) -> ToolLook {
     let mut lk = match t {
         TOOL_MECH_PENCIL => ToolLook { ink: 32, rim: 0.20, core: 0.0, jitter: 0.06, graphite: true, ..z },
         TOOL_BALLPOINT => ToolLook { ink: 12, rim: 0.10, core: 0.35, jitter: 0.0, graphite: false, ..z },
-        // Round (its first tip, through 1.1) or a fixed vertical edge (since 1.2.0).
+        // Round (its first tip, through 1.1), a fixed vertical edge (1.2.0), or that edge drawn like
+        // a felt marker (an even shade a pass, darker each pass).
         TOOL_HIGHLIGHTER => ToolLook {
             ink: 110,
             rim: 0.06,
             core: 0.0,
             jitter: 0.0,
             graphite: false,
-            nib: if tip == TIP_HIGHLIGHTER_VERTICAL { NibKind::Vertical } else { NibKind::None },
+            nib: if tip == TIP_HIGHLIGHTER_VERTICAL || tip == TIP_HIGHLIGHTER_MARKER { NibKind::Vertical } else { NibKind::None },
+            marker: tip == TIP_HIGHLIGHTER_MARKER,
             ..z
         },
         TOOL_FOUNTAIN => ToolLook { ink: 8, rim: 0.10, core: 0.0, jitter: 0.0, graphite: false, nib: NibKind::Italic, ..z },
@@ -503,6 +580,7 @@ fn look_of(t: ToolKind, tip: u8) -> ToolLook {
             jitter: 0.12,
             graphite: true,
             nib: NibKind::None,
+            marker: false,
             coarse: true,
             rough: 0.95,
             edge: 0.32,
@@ -640,8 +718,9 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
     let mut dirty = RECT_EMPTY;
     if !b.have_prev {
         let r;
+        b.dab_at = b.travel;
         (dirty, r) = stamp(b, c, s);
-        b.carry = spacing_for(r);
+        b.carry = spacing_for_brush(b, r);
         b.prev = *s;
         b.have_prev = true;
         return dirty;
@@ -657,17 +736,29 @@ pub fn brush_add(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> Rect {
     let mut d = b.carry;
     while d <= len {
         let m = interp(&b.prev, s, if len > 0.0 { d / len } else { 1.0 });
+        b.dab_at = b.travel + d;
         let (box_, r) = stamp(b, c, &m);
         dirty = rect_union(dirty, box_);
-        d += spacing_for(r);
+        d += spacing_for_brush(b, r);
     }
     b.carry = d - len;
+    b.travel += len;
     b.prev = *s;
     dirty
 }
 
 fn spacing_for(r: f32) -> f32 {
     (0.15 * r).max(0.5)
+}
+
+fn spacing_for_brush(b: &BrushState, r: f32) -> f32 {
+    if b.tool == TOOL_HIGHLIGHTER && b.tip == TIP_HIGHLIGHTER_MARKER {
+        // Fine enough that adjacent vertical chisel dabs overlap smoothly along horizontal,
+        // diagonal and vertical strokes without scalloping; a pass keeps its maximum coverage, so they never stack.
+        (0.05 * r).clamp(0.5, 1.5)
+    } else {
+        spacing_for(r)
+    }
 }
 
 // Where a dab's pixels go: ink deposited, or for an erase stroke the paper restored.
@@ -828,7 +919,17 @@ fn stamp_as<const ERASE: bool, const DRY: bool>(b: &mut BrushState, c: &mut Canv
     // Charcoal dust: loose specks up to this far past the edge, fixed to the paper.
     let dust_w = if lk.dust > 0.0 { r * 0.40 } else { 0.0 };
     let reach = if lk.graphite { (rough * 0.5).max(dust_w) } else { 0.0 };
-    let box_ = rect_intersect(rect_from_points(s.x, s.y, s.x, s.y, r + 1.0 + reach), c.clip);
+    let box_ = if lk.marker && lk.nib == NibKind::Vertical {
+        let rx = r * BROAD_RATIO + 1.5;
+        let ry = r + 1.0;
+        let x0 = (s.x - rx).floor() as i32;
+        let y0 = (s.y - ry).floor() as i32;
+        let x1 = (s.x + rx).ceil() as i32;
+        let y1 = (s.y + ry).ceil() as i32;
+        rect_intersect(Rect { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 }, c.clip)
+    } else {
+        rect_intersect(rect_from_points(s.x, s.y, s.x, s.y, r + 1.0 + reach), c.clip)
+    };
     if DRY {
         return (box_, r); // where it would draw, and nothing drawn (BrushState.dry)
     }
@@ -838,6 +939,15 @@ fn stamp_as<const ERASE: bool, const DRY: bool>(b: &mut BrushState, c: &mut Canv
     let mask_rc = b.mask.clone();
     let mask = mask_rc.as_deref();
     if rect_is_empty(box_) || mask.is_some_and(|m| !tile_mask_hits(m, box_)) {
+        return (box_, r);
+    }
+    if lk.marker {
+        let pr = if grain > 0.0 { brush_pressure(&b.params, s.pressure) } else { 0.0 };
+        let g_eff = grain * fmla(-0.5f32, pr, 1.0);
+        let r_in = fmla(r, 1.0 - lk.rim, -0.5).max(0.0);
+        let r_out = r + 0.5;
+        let tooth: &[u8] = TOOTH.get_or_init(tooth_init);
+        stamp_marker::<ERASE>(b, c, s, box_, mask, lk.ink, op, r_in, r_out, g_eff, tooth);
         return (box_, r);
     }
     let pr = if grain > 0.0 { brush_pressure(&b.params, s.pressure) } else { 0.0 };
@@ -1040,6 +1150,124 @@ fn stamp_as<const ERASE: bool, const DRY: bool>(b: &mut BrushState, c: &mut Canv
     }
     (box_, r)
 }
+
+/// Felt-marker vertical chisel dab (TIP_HIGHLIGHTER_MARKER). Each pixel keeps the coverage its
+/// current layer reached and the pixel under that layer, and composites only that maximum over it:
+/// the many dabs of one pass never stack, so a pass is one even shade with no dab stripes. A pixel
+/// no dab covered for MARKER_GAP of the pen's travel and covered again is a new pass: the layer is
+/// laid down and a new one starts over the pixel as it now is, so it darkens once more, each pass
+/// less than the last, toward the ink's gray. A new stroke starts with no layers and darkens too.
+#[allow(clippy::too_many_arguments)]
+fn stamp_marker<const ERASE: bool>(
+    b: &mut BrushState,
+    c: &mut Canvas,
+    s: &PenSample,
+    box_: Rect,
+    mask: Option<&TileMask>,
+    ink: u8,
+    op: f32,
+    r_in: f32,
+    r_out: f32,
+    g_eff: f32,
+    tooth: &[u8],
+) {
+    let draw = rect_intersect(box_, Rect { x: 0, y: 0, w: c.w, h: c.h });
+    if rect_is_empty(draw) || op <= 0.002 {
+        return;
+    }
+    let paper_rc = b.paper.clone();
+    let paper_slice = paper_rc.as_deref().map(|v| &v[..]);
+    let (px0, py0, pstride) = (b.paper_x0, b.paper_y0, b.paper_stride);
+    let here = b.dab_at;
+    // The travel that leaves a pixel uncovered before it counts as a new pass: a quarter of the
+    // dab's half-height, so the pen's jitter blends in and a turn back over a word darkens it.
+    let gap = r_out * MARKER_GAP;
+    let cov = b.stroke_cov.get_or_insert_with(|| Box::new(StrokeCov::default()));
+    cov.ensure(c.w, c.h);
+    let inv_broad = 1.0 / BROAD_RATIO;
+    let mut restored = false;
+    for y in draw.y..draw.y + draw.h {
+        let dy = y as f32 + 0.5 - s.y;
+        if dy.abs() >= r_out {
+            continue;
+        }
+        let u2 = dy * dy;
+        let u4 = u2 * u2;
+        let row_at = y * c.stride;
+        let prow: isize = if ERASE && paper_slice.is_some() { (y - py0) as isize * pstride as isize } else { 0 };
+        let mut from = draw.x;
+        while from < draw.x + draw.w {
+            let (rx0, rx1) = match mask {
+                None => (draw.x, draw.x + draw.w),
+                Some(m) => match tile_mask_run(m, y, from, draw.x + draw.w) {
+                    Some(run) => run,
+                    None => break,
+                },
+            };
+            from = rx1;
+            for x in rx0..rx1 {
+                let v = (x as f32 + 0.5 - s.x) * inv_broad;
+                let v2 = v * v;
+                let d = (u4 + v2 * v2).sqrt().sqrt();
+                if d >= r_out {
+                    continue;
+                }
+                let at = (row_at + x) as usize;
+                let mut paper: u8 = 255;
+                if ERASE {
+                    if let Some(pp) = paper_slice {
+                        paper = pp[(prow + (x - px0) as isize) as usize];
+                    }
+                }
+                let slot = cov.entry_mut(x, y);
+                if slot.cov != 0 && here - slot.at > gap {
+                    slot.cov = 0; // the pen is back: a new pass
+                }
+                slot.at = here;
+                let prof = if d <= r_in { 1.0 } else { (r_out - d) / (r_out - r_in) };
+                let mut a = op * prof;
+                if g_eff > 0.0 {
+                    let tv = 1.0 - tooth_at(tooth, x, y);
+                    a *= clampf(fmla(-(g_eff * 1.4 * tv), tv, 1.0), 0.0, 1.0);
+                }
+                if a <= 0.002 {
+                    continue;
+                }
+                let a_u8 = ((a.min(1.0) * 255.0 + 0.5) as i32).clamp(1, 255) as u8;
+                if a_u8 <= slot.cov {
+                    continue;
+                }
+                if slot.cov == 0 {
+                    slot.base = c.px[at];
+                }
+                slot.cov = a_u8;
+                let bg = slot.base;
+                if !ERASE {
+                    if bg > ink {
+                        let v = (fmla(-((bg - ink) as f32), TOOTH_LEVEL[a_u8 as usize], bg as f32) + 0.5) as i32;
+                        c.px[at] = if v < bg as i32 { v as u8 } else { bg };
+                    }
+                } else {
+                    let was = c.px[at];
+                    if bg < paper {
+                        let af = if a_u8 == 255 { 1.0 } else { TOOTH_LEVEL[a_u8 as usize] };
+                        let v = (fmla((paper - bg) as f32, af, bg as f32) + 0.5) as i32;
+                        c.px[at] = if v > bg as i32 { v.min(paper as i32) as u8 } else { bg };
+                    }
+                    if c.px[at] != was {
+                        restored = true;
+                    }
+                }
+            }
+        }
+    }
+    if restored {
+        b.restored = true;
+    }
+}
+
+/// A marker pass ends when the pen has gone this many dab radii without covering a pixel.
+const MARKER_GAP: f32 = 0.25;
 
 fn stamp(b: &mut BrushState, c: &mut Canvas, s: &PenSample) -> (Rect, f32) {
     if b.dry {

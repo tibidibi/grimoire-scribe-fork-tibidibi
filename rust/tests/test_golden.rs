@@ -415,8 +415,8 @@ fn one_stroke_of_every_tool() {
             let key = cformat!("%s, %s", paper_key(PAPERS[pi]), K_TOOL_KEY[t]);
             golden_page(&mut c, &pg, &key);
             if ToolKind(t as i32) == TOOL_HIGHLIGHTER {
-                // the same stroke as drawn since 2.0.0-beta.5: vertical tip
-                stroke_mark_tip(&mut pg.strokes[0]);
+                // the same stroke as drawn since 2.0.0-beta.5: vertical tip (variant 1)
+                pg.strokes[0].ext[2] = TIP_HIGHLIGHTER_VERTICAL;
                 check!(stroke_tip(&pg.strokes[0]) == TIP_HIGHLIGHTER_VERTICAL);
                 let key = cformat!("%s, highlighter, vertical tip", paper_key(PAPERS[pi]));
                 golden_page(&mut c, &pg, &key);

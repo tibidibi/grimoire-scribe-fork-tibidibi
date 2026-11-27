@@ -1409,9 +1409,15 @@ pub fn stroke_dabs(s: &Stroke, dpi: f32) -> Vec<Dab> {
 
 /// Whether the exact-area lasso may cut s: ink, but not a calligraphy stroke whose tilt widens or lightens
 /// it (its nib's smoothing restarts at a cut, and only where the tilt changes nothing but the nib can a
-/// piece start it where it was: stroke_cut). Such a stroke is judged whole, as in whole-strokes mode.
+/// piece start it where it was: stroke_cut), nor a marker highlighter stroke (TIP_HIGHLIGHTER_MARKER:
+/// cutting it into two separate strokes would create an overlay seam where their tips meet). Such a stroke
+/// is judged whole, as in whole-strokes mode.
 pub fn stroke_cuttable(s: &Stroke) -> bool {
-    stroke_is_ink(s) && !s.pts.is_empty() && (stroke_render_tool(s) != TOOL_CALLIGRAPHY || (s.params.tilt_size == 0.0 && s.params.tilt_opacity == 0.0))
+    let t = stroke_render_tool(s);
+    stroke_is_ink(s)
+        && !s.pts.is_empty()
+        && (t != TOOL_CALLIGRAPHY || (s.params.tilt_size == 0.0 && s.params.tilt_opacity == 0.0))
+        && !(t == TOOL_HIGHLIGHTER && stroke_tip(s) == TIP_HIGHLIGHTER_MARKER)
 }
 
 /// What cutting a stroke along a lasso gives.

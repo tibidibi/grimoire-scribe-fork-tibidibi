@@ -487,7 +487,7 @@ fn compaction_leaves_what_it_cannot_write() {
 
 // A tip variant this version knows (the vertical highlighter's, ext[2] = 1) is no newer data: such
 // a page is compacted like any other, and its strokes keep their tip. A variant it does not know
-// (2 on the highlighter) leaves the page as it is.
+// (3 on the highlighter) leaves the page as it is.
 fn known_tips_are_compacted() {
     for unknown in 0..2 {
         let mut nb = NotebookInfo::default();
@@ -495,9 +495,9 @@ fn known_tips_are_compacted() {
         let mut p = erased_page(PAPER_MEDIUM);
         let mut hl = line(TOOL_HIGHLIGHTER, 300.0, 1900.0, 1400.0, 1920.0, 0.8, 19);
         stroke_mark_tip(&mut hl);
-        check!(stroke_tip(&hl) == TIP_HIGHLIGHTER_VERTICAL);
+        check!(stroke_tip(&hl) == TIP_HIGHLIGHTER_MARKER);
         if unknown != 0 {
-            hl.ext[2] = 2;
+            hl.ext[2] = 3;
         }
         page_add(&mut p, hl);
         check!(store_save_page(&nb, 0, &p) == 0);
@@ -514,7 +514,7 @@ fn known_tips_are_compacted() {
         check!(store_read_page(&nb, 0, &mut back) == 0 && back.as_ref().is_some_and(|b| !b.strokes.is_empty()));
         if let Some(b) = &back {
             if let Some(last) = b.strokes.last() {
-                check!(last.tool == TOOL_HIGHLIGHTER && last.ext[2] == (if unknown != 0 { 2 } else { TIP_HIGHLIGHTER_VERTICAL }));
+                check!(last.tool == TOOL_HIGHLIGHTER && last.ext[2] == (if unknown != 0 { 3 } else { TIP_HIGHLIGHTER_MARKER }));
             }
         }
         if let Some(b) = back {
