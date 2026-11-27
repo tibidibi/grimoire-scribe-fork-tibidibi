@@ -82,6 +82,31 @@ pub fn quicksize_apply(t: ToolKind, p: &mut ToolParams, i: usize) {
     p.size_min_mm = ((hi * ratio * 100.0).round() / 100.0).max(0.10).min(hi);
 }
 
+/// The highlighter's shades (Light, Medium, Dark): the full-pressure opacity of its gray, so a page shows two or
+/// three highlights apart on a gray screen. Medium is the tool's default. Kept on each stroke (its params), so a
+/// page already written keeps its shades.
+pub const HL_SHADES: [f32; 3] = [0.45, 0.75, 1.0];
+
+/// The shade whose opacity matches `p`'s opacity_max within 0.005; None after Pen feel tuned it to something between.
+pub fn highlighter_shade_current(p: &ToolParams) -> Option<usize> {
+    HL_SHADES.iter().position(|&o| (p.opacity_max - o).abs() < 0.005)
+}
+
+/// Shade `i` written into `p`: opacity_max is the shade's, opacity_min keeps the current min/max ratio (the
+/// default's when the max is 0 or not finite), rounded to 0.01; the other fields as they were.
+pub fn highlighter_shade_apply(p: &mut ToolParams, i: usize) {
+    let hi = HL_SHADES[i.min(HL_SHADES.len() - 1)];
+    let ratio = if p.opacity_max.is_finite() && p.opacity_max > 0.0 && p.opacity_min.is_finite() {
+        (p.opacity_min / p.opacity_max).clamp(0.0, 1.0)
+    } else {
+        let mut d = ToolParams::default();
+        tool_params_default(TOOL_HIGHLIGHTER, &mut d);
+        d.opacity_min / d.opacity_max
+    };
+    p.opacity_max = hi;
+    p.opacity_min = (hi * ratio * 100.0).round() / 100.0;
+}
+
 /// "0.28 mm", "0.5 mm", "1 mm", "12 mm": at most two decimals, no trailing zeros, a point in every language (as
 /// Pen feel writes millimetres), the unit untranslated.
 pub fn quicksize_mm_label(mm: f32) -> String {
@@ -100,11 +125,20 @@ fn u(v: f32) -> i32 {
     ui_px(v)
 }
 
-/// The card's size for tool `t`: 912 x 294, the eraser's 416 tall.
+/// How many choices the card's second row has: the eraser's two modes, the highlighter's three shades, else none.
+fn modes_of(t: ToolKind) -> usize {
+    match t {
+        TOOL_ERASER => 2,
+        TOOL_HIGHLIGHTER => HL_SHADES.len(),
+        _ => 0,
+    }
+}
+
+/// The card's size for tool `t`: 912 x 294, the eraser's and the highlighter's 416 tall.
 pub fn quicksize_size(t: ToolKind) -> (i32, i32) {
     let w = u(24.0) + QS_CHIPS as i32 * u(160.0) + (QS_CHIPS as i32 - 1) * u(16.0) + u(24.0);
     let mut h = u(24.0) + u(64.0) + u(12.0) + u(170.0) + u(24.0);
-    if t == TOOL_ERASER {
+    if modes_of(t) > 0 {
         h += u(12.0) + u(110.0);
     }
     (w, h)
@@ -125,8 +159,8 @@ pub fn quicksize_place(t: ToolKind, anchor: Rect, screen: Rect, panel: Rect, avo
 pub struct QsLayout {
     pub header: Rect,
     pub chips: [Rect; QS_CHIPS],
-    /// the eraser's Whole strokes and Precise (empty for a pen)
-    pub modes: [Rect; 2],
+    /// the eraser's Whole strokes and Precise, the highlighter's Light, Medium and Dark (empty otherwise)
+    pub modes: [Rect; 3],
 }
 
 pub fn quicksize_layout(t: ToolKind, card: Rect) -> QsLayout {
@@ -137,13 +171,15 @@ pub fn quicksize_layout(t: ToolKind, card: Rect) -> QsLayout {
     for (i, c) in chips.iter_mut().enumerate() {
         *c = Rect { x: x + i as i32 * (u(160.0) + u(16.0)), y: row_y, w: u(160.0), h: u(170.0) };
     }
-    let mut modes = [RECT_EMPTY; 2];
-    if t == TOOL_ERASER {
+    let mut modes = [RECT_EMPTY; 3];
+    let n = modes_of(t) as i32;
+    if n > 0 {
         let inner = card.w - 2 * u(24.0);
-        let w = (inner - u(16.0)) / 2;
+        let w = (inner - (n - 1) * u(16.0)) / n;
         let my = row_y + u(170.0) + u(12.0);
-        modes[0] = Rect { x, y: my, w, h: u(110.0) };
-        modes[1] = Rect { x: x + w + u(16.0), y: my, w, h: u(110.0) };
+        for (i, m) in modes.iter_mut().take(n as usize).enumerate() {
+            *m = Rect { x: x + i as i32 * (w + u(16.0)), y: my, w, h: u(110.0) };
+        }
     }
     QsLayout { header, chips, modes }
 }
@@ -178,6 +214,8 @@ pub enum QsResult {
     Chip(usize),
     /// the eraser's Whole strokes (0) or Precise (1) picked
     Mode(i32),
+    /// the highlighter's Light (0), Medium (1) or Dark (2) picked
+    Shade(usize),
     /// a control was pressed or let go without a pick: its rect (`dirty`) is to be refreshed
     Changed,
 }
@@ -304,6 +342,21 @@ pub fn quicksize_draw(q: &mut QuickSize, a: &mut App) -> Rect {
             ui_button(&mut a.screen, r, IconKind::None, c_("eraser", MODES[i]), if mode == i as i32 { ButtonStyle::Selected } else { ButtonStyle::Plain });
             hits_add(&mut q.hits, r, QS_MODE, i as i32);
         }
+    } else if t == TOOL_HIGHLIGHTER {
+        const SHADES: [&str; 3] = [
+            // TRANSLATORS: the highlighter's sizes card, its second row: the lightest of its three grays.
+            nc_("highlighter", "Light"),
+            // TRANSLATORS: the highlighter's sizes card, its second row: the middle one of its three grays.
+            nc_("highlighter", "Medium"),
+            // TRANSLATORS: the highlighter's sizes card, its second row: the darkest of its three grays.
+            nc_("highlighter", "Dark"),
+        ];
+        let shade = highlighter_shade_current(&a.settings.tools[t.0 as usize]);
+        for i in 0..SHADES.len() {
+            let r = q.lay.modes[i];
+            ui_button(&mut a.screen, r, IconKind::None, c_("highlighter", SHADES[i]), if shade == Some(i) { ButtonStyle::Selected } else { ButtonStyle::Plain });
+            hits_add(&mut q.hits, r, QS_MODE, i as i32);
+        }
     }
     card
 }
@@ -374,13 +427,15 @@ pub fn quicksize_pointer(q: &mut QuickSize, a: &mut App, ph: i32, ev: &InEvent, 
     }
     match h.id {
         QS_CHIP if (0..QS_CHIPS as i32).contains(&h.arg) => QsResult::Chip(h.arg as usize),
+        QS_MODE if q.tool == TOOL_HIGHLIGHTER => QsResult::Shade(h.arg.max(0) as usize),
         QS_MODE => QsResult::Mode(h.arg),
         _ => QsResult::None,
     }
 }
 
 /// The centre of the card's control `name` for the runner's `tap panel`: `quicksize.0` to `quicksize.4`,
-/// and the eraser's `quicksize.whole` and `quicksize.precise`. None for another name or
+/// the eraser's `quicksize.whole` and `quicksize.precise`, the highlighter's `quicksize.light`, `quicksize.medium`
+/// and `quicksize.dark`. None for another name or
 /// a card that is not up.
 pub fn quicksize_control_point(q: &QuickSize, name: &str) -> Option<(f32, f32)> {
     if !q.open {
@@ -389,6 +444,9 @@ pub fn quicksize_control_point(q: &QuickSize, name: &str) -> Option<(f32, f32)> 
     let r = match name {
         "whole" if q.tool == TOOL_ERASER => q.lay.modes[0],
         "precise" if q.tool == TOOL_ERASER => q.lay.modes[1],
+        "light" if q.tool == TOOL_HIGHLIGHTER => q.lay.modes[0],
+        "medium" if q.tool == TOOL_HIGHLIGHTER => q.lay.modes[1],
+        "dark" if q.tool == TOOL_HIGHLIGHTER => q.lay.modes[2],
         n => *q.lay.chips.get(n.parse::<usize>().ok()?)?,
     };
     Some(((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32))
@@ -396,7 +454,7 @@ pub fn quicksize_control_point(q: &QuickSize, name: &str) -> Option<(f32, f32)> 
 
 /// The runner's keys for the card, without "editor.quicksize.": "current" (the chip matching the tool's
 /// max width, 0 to 4, or -1), "chip.N" (its label), "rect" (`x y w h`, empty closed), "white" (1 while its
-/// samples are white on black) and "mode" (the eraser's, 0 or 1). false for another key.
+/// samples are white on black) and "mode" (the eraser's, 0 or 1; the highlighter's shade, 0 to 2, -1 between). false for another key.
 pub fn quicksize_probe(q: &QuickSize, st: &Settings, key: &str, out: &mut String, cap: usize) -> bool {
     let t = q.tool;
     if key == "current" {
@@ -414,7 +472,13 @@ pub fn quicksize_probe(q: &QuickSize, st: &Settings, key: &str, out: &mut String
     } else if key == "white" {
         csnprintf!(out, cap, "%d", (q.open && st.white && t != TOOL_ERASER) as i32);
     } else if key == "mode" {
-        csnprintf!(out, cap, "%d", if q.open && t == TOOL_ERASER { st.eraser_mode } else { -1 });
+        let m = match t {
+            _ if !q.open => -1,
+            TOOL_ERASER => st.eraser_mode,
+            TOOL_HIGHLIGHTER => highlighter_shade_current(&st.tools[t.0 as usize]).map_or(-1, |i| i as i32),
+            _ => -1,
+        };
+        csnprintf!(out, cap, "%d", m);
     } else {
         return false;
     }
@@ -506,6 +570,25 @@ mod tests {
             quicksize_apply(TOOL_PENCIL, &mut p, 3);
             assert_eq!((p.size_min_mm, p.size_max_mm), (0.26, 0.7), "max {bad}");
         }
+    }
+
+    /// A shade changes the two opacities only, keeps the min/max ratio, and Medium is the default.
+    #[test]
+    fn shades_set_the_opacity_only() {
+        let d = defaults(TOOL_HIGHLIGHTER);
+        assert_eq!(highlighter_shade_current(&d), Some(1));
+        for i in 0..HL_SHADES.len() {
+            let mut p = d;
+            highlighter_shade_apply(&mut p, i);
+            assert_eq!(highlighter_shade_current(&p), Some(i));
+            assert!((p.opacity_min / p.opacity_max - d.opacity_min / d.opacity_max).abs() < 0.02);
+            for f in (0..ToolParams::COUNT).filter(|&f| f != 2 && f != 3) {
+                assert_eq!(p.get(f).to_bits(), d.get(f).to_bits(), "field {f}");
+            }
+        }
+        let mut p = d;
+        highlighter_shade_apply(&mut p, 1);
+        assert_eq!((p.opacity_min, p.opacity_max), (d.opacity_min, d.opacity_max));
     }
 
     /// The same pick twice gives the same bytes as once. (A different pick between is not undone: the ratio is
@@ -628,7 +711,7 @@ mod tests {
     #[test]
     fn the_layout_fits_the_card() {
         up();
-        for t in [TOOL_PENCIL, TOOL_ERASER] {
+        for t in [TOOL_PENCIL, TOOL_ERASER, TOOL_HIGHLIGHTER] {
             let (w, h) = quicksize_size(t);
             assert_eq!(w, 24 + 5 * 160 + 4 * 16 + 24);
             for screen in [UP, SIDE] {
@@ -645,12 +728,10 @@ mod tests {
                 assert_eq!(l.chips[1].x - (l.chips[0].x + l.chips[0].w), 16);
                 assert_eq!((l.chips[0].w, l.chips[0].h), (160, 170));
                 assert_eq!(l.chips[4].x + l.chips[4].w + 24, card.x + card.w);
-                if t == TOOL_ERASER {
-                    assert!(l.modes.iter().all(|m| rect_contains_rect(card, *m) && m.y >= l.chips[0].y + 170 + 12));
-                    assert!(!rect_overlaps(l.modes[0], l.modes[1]));
-                } else {
-                    assert_eq!(l.modes, [RECT_EMPTY; 2]);
-                }
+                let n = modes_of(t);
+                assert!(l.modes[..n].iter().all(|m| rect_contains_rect(card, *m) && m.y >= l.chips[0].y + 170 + 12));
+                assert!(l.modes[..n].windows(2).all(|m| !rect_overlaps(m[0], m[1])));
+                assert!(l.modes[n..].iter().all(|m| *m == RECT_EMPTY));
             }
         }
     }
@@ -668,6 +749,12 @@ mod tests {
         assert_eq!(quicksize_control_point(&q, "5"), None);
         assert_eq!(quicksize_control_point(&q, "pen-feel"), None);
         assert_eq!(quicksize_control_point(&q, "nope"), None);
+        assert_eq!(quicksize_control_point(&q, "dark"), None);
+        quicksize_open(&mut q, TOOL_HIGHLIGHTER, Rect { x: 1700, y: 600, w: 112, h: 112 }, UP, Rect { x: 1690, y: 220, w: 128, h: 1520 }, &[CORNER], 1.0);
+        for n in ["light", "medium", "dark"] {
+            assert!(quicksize_control_point(&q, n).is_some(), "{n}");
+        }
+        assert_eq!(quicksize_control_point(&q, "whole"), None);
         quicksize_open(&mut q, TOOL_PENCIL, Rect { x: 1700, y: 600, w: 112, h: 112 }, UP, Rect { x: 1690, y: 220, w: 128, h: 1520 }, &[CORNER], 1.0);
         assert_eq!(quicksize_control_point(&q, "whole"), None);
         let mut st = Settings::default();

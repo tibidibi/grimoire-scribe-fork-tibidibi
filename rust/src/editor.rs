@@ -6416,6 +6416,14 @@ fn qs_result(a: &mut App, r: QsResult, d: Rect) {
             ed(a).qs_save = 1;
             qs_close(a);
         }
+        QsResult::Shade(i) => {
+            highlighter_shade_apply(&mut a.settings.tools[TOOL_HIGHLIGHTER.0 as usize], i);
+            let s = ed(a);
+            s.qs_save = 1;
+            let r = s.qs.rect;
+            compose(a, r);
+            app_invalidate(a, r, RefreshMode::Ui);
+        }
         QsResult::Mode(m) => {
             a.settings.eraser_mode = m;
             let s = ed(a);
