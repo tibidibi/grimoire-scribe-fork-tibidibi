@@ -209,6 +209,31 @@ fn colorful_highlighter_pdf_and_png_export_and_cache() {
     let saved_ini = std::fs::read_to_string(&ini_path).unwrap();
     assert!(saved_ini.contains("highlighter_color=ultraviolet"), "unknown colour preserved on disk:\n{saved_ini}");
 
+    // 6. The Dark shade darkens the colour itself, not only fills it in: a Dark stroke's middle is the colour at
+    // HL_DARK (0.7), still blue, and well below a Medium one's.
+    let mut shades = NotebookInfo::default();
+    assert_eq!(store_create("Shades", "", PAPER_BLANK, &mut shades), 0);
+    let mut ps = page_new(400, 500, PAPER_BLANK);
+    page_add(&mut ps, hl_line(40.0, 100.0, 360.0, 100.0, 1.0, 70, TIP_HIGHLIGHTER_VERTICAL));
+    let mut dark = hl_line(40.0, 300.0, 360.0, 300.0, 1.0, 71, TIP_HIGHLIGHTER_VERTICAL);
+    highlighter_shade_apply(&mut dark.params, 2);
+    page_add(&mut ps, dark);
+    assert_eq!(store_save_page(&shades, 0, &ps), 0);
+    export_set_highlighter_color(HighlighterColor::Blue);
+    let mut png = Buf::default();
+    assert_eq!(export_page_png(&shades, 0, DPI, &mut png), 0);
+    let (_, _, _, data) = decode_png(&png.data);
+    let px = |y: usize| {
+        let i = (y * 400 + 200) * 3;
+        [data[i] as i32, data[i + 1] as i32, data[i + 2] as i32]
+    };
+    let (medium, darkpx) = (px(100), px(300));
+    assert!(darkpx[2] > darkpx[0] + 60 && darkpx[1] > darkpx[0] + 30, "Dark is still blue: {darkpx:?}");
+    assert!(darkpx.iter().zip(&medium).all(|(d, m)| d <= m), "Dark {darkpx:?} under Medium {medium:?}");
+    assert!(darkpx.iter().sum::<i32>() * 10 < medium.iter().sum::<i32>() * 8, "Dark {darkpx:?} darker than Medium {medium:?}");
+    assert!(darkpx.iter().zip([75, 195, 255]).all(|(&d, c)| (d - c * 7 / 10).abs() <= 12), "Dark is the colour at 0.7: {darkpx:?}");
+    page_free(ps);
+
     export_set_highlighter_color(HighlighterColor::Gray);
     page_free(p0);
     page_free(p1);

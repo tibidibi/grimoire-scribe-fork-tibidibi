@@ -426,16 +426,24 @@ fn render_page_color(p: &Page, dpi: f32, c: &mut Canvas, pic_px: Option<Vec<u8>>
 
     // Precompute the 146-entry multiply transmittance table (0..=256 fixed point) for highlighter
     // coverage on fresh white (255 down to highlighter ink 110: delta = 0..=145).
+    // A stroke in the Dark shade (quicksize.rs HL_SHADES, kept in its params) is the colour darkened, not only
+    // fuller: its own table, from the colour times HL_DARK.
     const HL_SPAN: f32 = 255.0 - 110.0;
-    let mut hl_lut = [[256u16; 3]; 146];
-    for delta in 1..=145usize {
-        let a = (delta as f32 / HL_SPAN).min(1.0);
-        let ac = 1.0 - (1.0 - a).powf(1.4);
-        for ch in 0..3 {
-            let t = 1.0 - ac * (1.0 - hl_rgb[ch] as f32 / 255.0);
-            hl_lut[delta][ch] = ((t * 256.0 + 0.5) as i32).clamp(0, 256) as u16;
+    const HL_DARK: f32 = 0.7;
+    let lut_of = |k: f32| {
+        let mut lut = [[256u16; 3]; 146];
+        for (delta, row) in lut.iter_mut().enumerate().skip(1) {
+            let a = (delta as f32 / HL_SPAN).min(1.0);
+            let ac = 1.0 - (1.0 - a).powf(1.4);
+            for ch in 0..3 {
+                let t = 1.0 - ac * (1.0 - k * hl_rgb[ch] as f32 / 255.0);
+                row[ch] = ((t * 256.0 + 0.5) as i32).clamp(0, 256) as u16;
+            }
         }
-    }
+        lut
+    };
+    let (hl_lut, dark_lut) = (lut_of(1.0), lut_of(HL_DARK));
+    let dark_from = (HL_SHADES[1] + HL_SHADES[2]) / 2.0;
 
     let mut b = BrushState::default();
     let mut before = Vec::<u8>::new();
@@ -489,7 +497,7 @@ fn render_page_color(p: &Page, dpi: f32, c: &mut Canvas, pic_px: Option<Vec<u8>>
                     for lx in 0..r.w {
                         let v = hc.px[hrow + lx as usize];
                         if v < 255 {
-                            let lut = hl_lut[(255 - v).min(145) as usize];
+                            let lut = (if s.params.opacity_max > dark_from { &dark_lut } else { &hl_lut })[(255 - v).min(145) as usize];
                             let at = rrow + (lx * 3) as usize;
                             rgb[at] = ((rgb[at] as u32 * lut[0] as u32 + 128) >> 8) as u8;
                             rgb[at + 1] = ((rgb[at + 1] as u32 * lut[1] as u32 + 128) >> 8) as u8;
