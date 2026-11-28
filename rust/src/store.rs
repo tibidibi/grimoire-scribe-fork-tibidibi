@@ -229,6 +229,9 @@ pub struct Settings {
     /// index (settings.ini `highlighter_color`, `HighlighterColor::NAMES`: absent at Gray, the default; an unknown
     /// value acts as Gray and is written back as it was). Always grayscale on the Kindle's display.
     pub highlighter_color: i32,
+    /// The highlighter's tip for new strokes, by its place in `brush::HL_TIPS` (settings.ini `highlighter_tip`,
+    /// `HL_TIP_NAMES`: absent at HL_TIP_DEFAULT; a value this build does not have is the default, written back as it was).
+    pub highlighter_tip: i32,
 }
 
 /// settings.ini files_sort's values, by Settings.files_sort (2.2).
@@ -5008,6 +5011,7 @@ pub fn settings_default(s: &mut Settings) {
     s.http_port = 8765;
     s.language.set("auto");
     s.eraser_mode = 0; // whole strokes, as before 1.1
+    s.highlighter_tip = crate::brush::HL_TIP_DEFAULT;
     s.white = false;
     s.before_eraser = -1;
     s.status_on = true;
@@ -5410,6 +5414,7 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"home_sort" => s.home_sort = keep_int("home_sort", v, 0, 3),
         // 2.2: darker lines in imported PDFs (issue #173), read strictly: only the three known values
         b"pdf_gamma" => s.pdf_gamma = keep_named("pdf_gamma", v, &crate::pdfwork::Gamma::NAMES),
+        b"highlighter_tip" => s.highlighter_tip = keep_named("highlighter_tip", v, &crate::brush::HL_TIP_NAMES),
         b"recent_apps" => {
             s.recent_apps.set(&app_order_canonical(v));
         }
@@ -5835,6 +5840,10 @@ pub fn settings_save(s: &Settings) -> i32 {
     // have, written back as it was).
     let g = crate::pdfwork::Gamma::from_index(s.pdf_gamma);
     put_unless_default(&mut b, "pdf_gamma", g.name(), crate::pdfwork::Gamma::Off.name());
+    // The highlighter's tip, a line only away from the default.
+    let tips = &crate::brush::HL_TIP_NAMES;
+    let tip = tips[s.highlighter_tip.clamp(0, tips.len() as i32 - 1) as usize];
+    put_unless_default(&mut b, "highlighter_tip", tip, tips[crate::brush::HL_TIP_DEFAULT as usize]);
     // The home apps' order, most recently used first (2.3).
     if s.recent_apps.is_empty() {
         put(&mut b, "recent_apps", "files,share,settings,store");

@@ -47,6 +47,19 @@ pub(crate) fn pick_hl_color(a: &mut App, i: i32) {
     export_set_highlighter_color(HighlighterColor::from_index(i));
 }
 
+/// the highlighter's Tip row: Classic, Marker, Even (arg: its place in brush::HL_TIPS)
+const H_HL_TIP: i32 = 11;
+
+/// The highlighter's tip picked on Pen feel: saved, and the strokes drawn from now on get it (those drawn keep theirs).
+pub(crate) fn pick_hl_tip(a: &mut App, i: i32) {
+    let i = clampi(i, 0, HL_TIPS.len() as i32 - 1);
+    if a.settings.highlighter_tip != i {
+        a.settings.highlighter_tip = i;
+        settings_save(&a.settings);
+    }
+    brush_set_highlighter_tip(i);
+}
+
 /// The screen's state (pensettings.c's, which app.h keeps opaque): pensettings_init makes it, in a.ps.
 /// Its fields are the translator's, from the C struct, by the rules of PORTING.md.
 #[derive(Default)]
@@ -413,6 +426,7 @@ fn draw_all(a: &mut App) {
     // them for their labels)
     let top = ty + tabh + ui_px(60.0);
     let gs = ui_px(500.0);
+    let a_hl_tip = a.settings.highlighter_tip;
     {
         let App { screen: c, ps, .. } = &mut *a;
         let s = ps.as_deref_mut().expect("Pen feel's state");
@@ -439,6 +453,33 @@ fn draw_all(a: &mut App) {
             0,
         );
         hits_add(&mut s.hits, reset, H_RESET, 0);
+        if s.tab == TOOL_HIGHLIGHTER {
+            // Its tip (settings.ini highlighter_tip), in the footer right of Reset tool: the name, then the three as one strip, the one in use dark.
+            let cur = clampi(a_hl_tip, 0, HL_TIPS.len() as i32 - 1);
+            // TRANSLATORS: Pen feel's highlighter tab: the name left of its three tips (about 350 px at 44 px).
+            let name = tr("Tip:");
+            let nx = reset.x + reset.w + ui_px(40.0);
+            let nw = font_measure(FontFace::Regular, ui_text_size(), name) + ui_px(24.0);
+            ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), Rect { x: nx, y: reset.y, w: nw, h: reset.h }, name, 1, false, 0);
+            const TIPS: [&str; 3] = [
+                // TRANSLATORS: Pen feel's highlighter Tip row: the tip as earlier versions drew it, a vertical edge whose
+                // dabs show as faint stripes (about 400 px at 44 px).
+                nc_("highlighter tip", "Classic"),
+                // TRANSLATORS: Pen feel's highlighter Tip row: like a felt marker, an even shade that darkens where the
+                // pen comes back over it (about 400 px at 44 px).
+                nc_("highlighter tip", "Marker"),
+                // TRANSLATORS: Pen feel's highlighter Tip row: one even shade for the whole stroke, however often the pen
+                // goes over a spot (about 400 px at 44 px).
+                nc_("highlighter tip", "Even"),
+            ];
+            let strip = Rect { x: nx + nw, y: reset.y, w: page.footer.x + page.footer.w - (nx + nw), h: reset.h };
+            let segs = crate::library::settings_strip(c, strip, TIPS.len() as i32, cur);
+            for (i, r) in segs.iter().enumerate().take(TIPS.len()) {
+                let on = i as i32 == cur;
+                ui_text(c, FontFace::Caps, ui_text_size(), ui_small_size(), rect_inflate(*r, -ui_px(16.0)), c_("highlighter tip", TIPS[i]), 1, true, if on { 255 } else { 0 });
+                hits_add(&mut s.hits, *r, H_HL_TIP, i as i32);
+            }
+        }
         // The tools are one card divided into segments, not a row of separate cards: the tool in
         // use is the strip's dark segment, and one rule separates each two.
         let strip = Rect { x: m, y: ty, w: aw - 2 * m, h: tabh };
@@ -977,6 +1018,7 @@ pub fn pensettings_event(a: &mut App, ev: &InEvent) {
             }
             if tab == TOOL_HIGHLIGHTER {
                 pick_hl_color(a, 0);
+                pick_hl_tip(a, HL_TIP_DEFAULT);
             }
             settings_save(&a.settings);
             draw_all(a);
@@ -987,6 +1029,11 @@ pub fn pensettings_event(a: &mut App, ev: &InEvent) {
             draw_pad_frame(a);
             let r = rect_inflate(st(a).pad, ui_px(6.0));
             app_invalidate(a, r, RefreshMode::Ui);
+        }
+        H_HL_TIP => {
+            pick_hl_tip(a, h.arg);
+            draw_all(a);
+            app_invalidate_all(a, RefreshMode::Ui);
         }
         H_HL_COLOR => {
             pick_hl_color(a, h.arg);
@@ -1197,6 +1244,44 @@ mod tests {
         st(&mut a).tab = TOOL_PENCIL;
         draw_all(&mut a);
         assert!(!st(&mut a).hits.h.iter().any(|h| h.id == H_HL_COLOR), "only on the highlighter's tab");
+        pensettings_free(&mut a);
+        canvas_free(&mut a.screen);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // The highlighter tab has its Tip strip in the footer (they stay big enough to drag), a pick saves
+    // settings.ini's highlighter_tip and gives new strokes that tip; Reset tool brings back Classic; other tabs have none.
+    #[test]
+    fn the_highlighter_tab_picks_its_tip() {
+        let root = std::env::temp_dir().join(format!("grimoire-penset-tip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        let mut a = App { w: 1860, h: 2480, dpi: 300.0, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+        settings_default(&mut a.settings);
+        pensettings_init(&mut a);
+        st(&mut a).tab = TOOL_HIGHLIGHTER;
+        draw_all(&mut a);
+        let tips: Vec<Rect> = st(&mut a).hits.h.iter().filter(|h| h.id == H_HL_TIP).map(|h| h.r).collect();
+        assert_eq!(tips.len(), HL_TIPS.len());
+        let n = st(&mut a).nsliders as usize;
+        assert!(n > 0 && st(&mut a).slider_rows[..n].iter().all(|r| r.h >= ui_px(58.0)), "sliders still draggable");
+        let last = st(&mut a).slider_rows[n - 1];
+        assert!(tips.iter().all(|r| r.y >= last.y + last.h && r.y + r.h <= a.h), "under the sliders, in the footer");
+        pick_hl_tip(&mut a, 2);
+        assert_eq!((a.settings.highlighter_tip, brush_tip_current(TOOL_HIGHLIGHTER)), (2, TIP_HIGHLIGHTER_EVEN));
+        let ini = std::fs::read_to_string(root.join("settings.ini")).unwrap_or_default();
+        assert!(ini.lines().any(|l| l == "highlighter_tip=even"), "{ini}");
+        let mut back = Settings::default();
+        settings_load(&mut back);
+        assert_eq!(back.highlighter_tip, 2);
+        pick_hl_tip(&mut a, HL_TIP_DEFAULT);
+        assert_eq!(brush_tip_current(TOOL_HIGHLIGHTER), HL_TIPS[HL_TIP_DEFAULT as usize]);
+        st(&mut a).tab = TOOL_PENCIL;
+        draw_all(&mut a);
+        assert!(!st(&mut a).hits.h.iter().any(|h| h.id == H_HL_TIP), "only on the highlighter's tab");
         pensettings_free(&mut a);
         canvas_free(&mut a.screen);
         let _ = std::fs::remove_dir_all(&root);

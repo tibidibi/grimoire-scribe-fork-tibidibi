@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-11-26 15:53-0600\n"
+"POT-Creation-Date: 2026-11-28 21:45+0100\n"
 "PO-Revision-Date: 2026-11-16 00:00+0000\n"
 "Last-Translator: draft\n"
 "Language-Team: Polish\n"
@@ -845,6 +845,19 @@ msgstr "Uszkodzoną stronę zastąpiono pustą (zob. %s)"
 #: rust/src/app.rs rust/src/library.rs
 msgid "Couldn't save shortcuts.ini"
 msgstr "Nie można zapisać shortcuts.ini"
+
+#. TRANSLATORS: also a toast, when a light or warmth action bound by hand is used on a
+#. device without a front light; 1700 px at 44 px.
+#. TRANSLATORS: in the Display page where the sliders would be (1420 px at 44 px).
+#: rust/src/app.rs rust/src/dispmenu.rs
+msgid "Front light controls are not available here."
+msgstr "Sterowanie podświetleniem jest tu niedostępne."
+
+#. TRANSLATORS: also a toast, when Warmth down or up (a key or gesture) is used on a front
+#. light without warmth; 1700 px at 44 px.
+#: rust/src/app.rs rust/src/dispmenu.rs
+msgid "This Kindle has no warmth control."
+msgstr "Ten Kindle nie ma regulacji ciepła."
 
 #. TRANSLATORS: light action before its cached level is known; toast, 1700 px at 44 px.
 #: rust/src/app.rs
@@ -1765,22 +1778,20 @@ msgstr "Ustawienia uśpienia"
 msgid "Status bar"
 msgstr "Pasek stanu"
 
-#. TRANSLATORS: in the Display page where the sliders would be (1420 px at 44 px).
-#: rust/src/dispmenu.rs
-msgid "Front light controls are not available here."
-msgstr "Sterowanie podświetleniem jest tu niedostępne."
-
 #: rust/src/dispmenu.rs
 msgid "Auto brightness (follow the room's light)"
 msgstr "Automatyczna jasność (światło w pokoju)"
 
 #: rust/src/dispmenu.rs
-msgid "This Kindle has no warmth control."
-msgstr "Ten Kindle nie ma regulacji ciepła."
-
-#: rust/src/dispmenu.rs
 msgid "Sideways, show the whole page"
 msgstr "W poziomie pokazuj całą stronę"
+
+#. TRANSLATORS: the Sleep settings page's one row on a device whose system owns sleep (its
+#. own timer and sleep picture): on keeps the screen from sleeping while Grimoire is open
+#. (Sleep after: never), off leaves it to the device. About 1500 px at 44 px, beside its switch.
+#: rust/src/dispmenu.rs
+msgid "Keep the screen on while Grimoire is open"
+msgstr ""
 
 #: rust/src/dispmenu.rs
 msgid "Sleep screen: Kindle PIN (native unlock)"
@@ -5690,6 +5701,43 @@ msgctxt "music part"
 msgid "Lyric line"
 msgstr "Linia tekstu"
 
+#. TRANSLATORS: Pen feel's highlighter tab: its Color row's seven choices, in one strip (about 180 px
+#. each at 34 px in bold).
+#: rust/src/pensettings.rs
+msgctxt "highlighter color"
+msgid "Gray"
+msgstr "Szary"
+
+#: rust/src/pensettings.rs
+msgctxt "highlighter color"
+msgid "Yellow"
+msgstr "Żółty"
+
+#: rust/src/pensettings.rs
+msgctxt "highlighter color"
+msgid "Green"
+msgstr "Zielony"
+
+#: rust/src/pensettings.rs
+msgctxt "highlighter color"
+msgid "Blue"
+msgstr "Niebieski"
+
+#: rust/src/pensettings.rs
+msgctxt "highlighter color"
+msgid "Pink"
+msgstr "Różowy"
+
+#: rust/src/pensettings.rs
+msgctxt "highlighter color"
+msgid "Orange"
+msgstr "Pomarańczowy"
+
+#: rust/src/pensettings.rs
+msgctxt "highlighter color"
+msgid "Purple"
+msgstr "Fioletowy"
+
 #. TRANSLATORS: an angle on Pen feel's sliders and in its readout ("45 deg"); "%d°" is fine.
 #: rust/src/pensettings.rs
 #, c-format
@@ -5779,6 +5827,32 @@ msgstr "Czułość rysika: %s"
 msgid "Reset tool"
 msgstr "Przywróć narzędzie"
 
+#. TRANSLATORS: Pen feel's highlighter tab: the name left of its three tips (about 350 px at 44 px).
+#: rust/src/pensettings.rs
+msgid "Tip:"
+msgstr "Końcówka:"
+
+#. TRANSLATORS: Pen feel's highlighter Tip row: the tip as earlier versions drew it, a vertical edge whose
+#. dabs show as faint stripes (about 400 px at 44 px).
+#: rust/src/pensettings.rs
+msgctxt "highlighter tip"
+msgid "Classic"
+msgstr "Klasyczna"
+
+#. TRANSLATORS: Pen feel's highlighter Tip row: like a felt marker, an even shade that darkens where the
+#. pen comes back over it (about 400 px at 44 px).
+#: rust/src/pensettings.rs
+msgctxt "highlighter tip"
+msgid "Marker"
+msgstr "Marker"
+
+#. TRANSLATORS: Pen feel's highlighter Tip row: one even shade for the whole stroke, however often the pen
+#. goes over a spot (about 400 px at 44 px).
+#: rust/src/pensettings.rs
+msgctxt "highlighter tip"
+msgid "Even"
+msgstr "Równa"
+
 #. TRANSLATORS: over Pen feel's test pad, which the pen draws on with the tool (1180 px at 34 px).
 #: rust/src/pensettings.rs
 msgid "test pad"
@@ -5789,6 +5863,12 @@ msgstr "pole testowe"
 #: rust/src/pensettings.rs
 msgid "test pad (white ink: try it on the black)"
 msgstr "pole testowe (biały tusz: spróbuj na czarnym)"
+
+#. TRANSLATORS: Pen feel's highlighter tab: the name left of its colour strip (about 350 px at 44 px). The
+#. highlighter's colour on a colour Kindle's screen and in exported PDFs, PNGs and ZIPs (gray on a gray Kindle).
+#: rust/src/pensettings.rs
+msgid "Color:"
+msgstr "Kolor:"
 
 #. TRANSLATORS: Pen feel's eraser tab: the name of the row that picks how the eraser works, left
 #. of its two choices, as a slider's name is left of it (720 px at 44 px, or two lines at 34 px).
@@ -5818,6 +5898,24 @@ msgstr "Blokada obrotu"
 #: rust/src/quick.rs
 msgid "Auto brightness"
 msgstr "Automatyczna jasność"
+
+#. TRANSLATORS: the highlighter's sizes card, its second row: the lightest of its three grays.
+#: rust/src/quicksize.rs
+msgctxt "highlighter"
+msgid "Light"
+msgstr "Jasny"
+
+#. TRANSLATORS: the highlighter's sizes card, its second row: the middle one of its three grays.
+#: rust/src/quicksize.rs
+msgctxt "highlighter"
+msgid "Medium"
+msgstr "Średni"
+
+#. TRANSLATORS: the highlighter's sizes card, its second row: the darkest of its three grays.
+#: rust/src/quicksize.rs
+msgctxt "highlighter"
+msgid "Dark"
+msgstr "Ciemny"
 
 #. TRANSLATORS: Settings' Pen category, the row that opens the pen button's choices, with the
 #. choice in use: "Pen button: Nothing".
@@ -6781,67 +6879,6 @@ msgstr "Zaznaczono: naciśnij Cmd/Ctrl+C"
 msgctxt "studio"
 msgid "Copied"
 msgstr "Skopiowano"
-
-#. TRANSLATORS: Pen feel's highlighter tab: its Color row's seven choices, in one strip (about 180 px
-#. each at 34 px in bold).
-#: rust/src/pensettings.rs
-msgctxt "highlighter color"
-msgid "Gray"
-msgstr "Szary"
-
-#: rust/src/pensettings.rs
-msgctxt "highlighter color"
-msgid "Yellow"
-msgstr "Żółty"
-
-#: rust/src/pensettings.rs
-msgctxt "highlighter color"
-msgid "Green"
-msgstr "Zielony"
-
-#: rust/src/pensettings.rs
-msgctxt "highlighter color"
-msgid "Blue"
-msgstr "Niebieski"
-
-#: rust/src/pensettings.rs
-msgctxt "highlighter color"
-msgid "Pink"
-msgstr "Różowy"
-
-#: rust/src/pensettings.rs
-msgctxt "highlighter color"
-msgid "Orange"
-msgstr "Pomarańczowy"
-
-#: rust/src/pensettings.rs
-msgctxt "highlighter color"
-msgid "Purple"
-msgstr "Fioletowy"
-
-#. TRANSLATORS: Pen feel's highlighter tab: the name left of its colour strip (about 350 px at 44 px). The
-#. highlighter's colour on a colour Kindle's screen and in exported PDFs, PNGs and ZIPs (gray on a gray Kindle).
-#: rust/src/pensettings.rs
-msgid "Color:"
-msgstr "Kolor:"
-
-#. TRANSLATORS: the highlighter's sizes card, its second row: the lightest of its three grays.
-#: rust/src/quicksize.rs
-msgctxt "highlighter"
-msgid "Light"
-msgstr "Jasny"
-
-#. TRANSLATORS: the highlighter's sizes card, its second row: the middle one of its three grays.
-#: rust/src/quicksize.rs
-msgctxt "highlighter"
-msgid "Medium"
-msgstr "Średni"
-
-#. TRANSLATORS: the highlighter's sizes card, its second row: the darkest of its three grays.
-#: rust/src/quicksize.rs
-msgctxt "highlighter"
-msgid "Dark"
-msgstr "Ciemny"
 
 #~ msgid "Packages"
 #~ msgstr "Pakiety"

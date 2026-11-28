@@ -1,5 +1,5 @@
-//! The felt-marker highlighter tip (TIP_HIGHLIGHTER_MARKER): one pass is an even shade with no dab
-//! stripes, and the pen coming back over a spot darkens it again, in the same stroke too.
+//! The highlighter's layered tips: the felt marker (TIP_HIGHLIGHTER_MARKER), one pass an even shade with no dab
+//! stripes that darkens again where the pen comes back, and the even one (TIP_HIGHLIGHTER_EVEN), one shade a stroke.
 
 use grimoire::prelude::*;
 
@@ -148,4 +148,47 @@ fn marker_strokes_darken_each_other_and_keep_black_text() {
     }
     assert!(live.px == c.px, "live drawing equals the page rendered");
     page_free(pg);
+}
+
+#[test]
+fn even_tip_is_one_shade_however_often_the_pen_comes_back() {
+    // The same back and forth as the marker's: Even keeps the shade of one pass everywhere, with no stripes.
+    let path = [(40.0, 100.0), (340.0, 100.0), (180.0, 100.0), (290.0, 100.0), (40.0, 100.0), (120.0, 100.0)];
+    let (one, p1) = render(vec![hl_path(&[(40.0, 100.0), (340.0, 100.0)], TIP_HIGHLIGHTER_EVEN)], 400, 200);
+    let (c, pg) = render(vec![hl_path(&path, TIP_HIGHLIGHTER_EVEN)], 400, 200);
+    let once = px(&one, 320, 100);
+    assert!(once < 250, "it inks: {once}");
+    for x in [80, 230, 320] {
+        assert_eq!(px(&c, x, 100), once, "x={x}: as one pass");
+    }
+    for x in 205..=255 {
+        assert_eq!(px(&c, x, 100), once, "stripe at x={x}");
+    }
+    // a second stroke over it still darkens it
+    let (two, p2) = render(vec![hl_path(&[(40.0, 100.0), (340.0, 100.0)], TIP_HIGHLIGHTER_EVEN), hl_path(&[(40.0, 100.0), (340.0, 100.0)], TIP_HIGHLIGHTER_EVEN)], 400, 200);
+    assert!(px(&two, 200, 100) + 20 < once, "two strokes darker than one");
+    page_free(p1);
+    page_free(pg);
+    page_free(p2);
+}
+
+#[test]
+fn the_tip_setting_picks_new_strokes_tip() {
+    // Classic is the default; each of the three gives new strokes its variant, and a stroke keeps the one it got.
+    assert_eq!(HL_TIPS[HL_TIP_DEFAULT as usize], TIP_HIGHLIGHTER_VERTICAL);
+    let mut kept = Vec::new();
+    for (i, want) in HL_TIPS.iter().enumerate() {
+        brush_set_highlighter_tip(i as i32);
+        let mut s = hl_path(&[(40.0, 80.0), (360.0, 80.0)], 0);
+        stroke_mark_tip(&mut s);
+        assert_eq!(stroke_tip(&s), *want);
+        assert!(brush_tip_known(TOOL_HIGHLIGHTER, *want));
+        kept.push(s);
+    }
+    brush_set_highlighter_tip(HL_TIP_DEFAULT);
+    assert_eq!(brush_tip_current(TOOL_HIGHLIGHTER), TIP_HIGHLIGHTER_VERTICAL);
+    for (s, want) in kept.iter().zip(HL_TIPS) {
+        assert_eq!(stroke_tip(s), want, "a stroke keeps its tip");
+    }
+    assert!(!brush_tip_known(TOOL_HIGHLIGHTER, 4));
 }

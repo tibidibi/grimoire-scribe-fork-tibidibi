@@ -712,6 +712,7 @@ pub fn app_init(a: &mut App, w: i32, h: i32, dpi: f32) -> i32 {
     // (darker lines in imported PDFs: the imports this process queues are drawn at the setting, 2.2)
     crate::pdfimport::set_darker(crate::pdfwork::Gamma::from_index(a.settings.pdf_gamma));
     export_set_highlighter_color(HighlighterColor::from_index(a.settings.highlighter_color));
+    crate::brush::brush_set_highlighter_tip(a.settings.highlighter_tip);
     let mut shortcuts_path = String::new();
     csnprintf!(&mut shortcuts_path, 600, "%s/shortcuts.ini", &store_root());
     // A starter map nobody edited becomes this build's (grimoire.log says so; no toast); edited files stay.
@@ -3087,7 +3088,7 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     }
     // Settings, under their settings.ini names.
     let st = &a.settings;
-    let nums: [(&str, i32); 40] = [
+    let nums: [(&str, i32); 41] = [
         ("settings.invert", st.invert as i32),
         ("settings.mirror_pdf", st.mirror_pdf as i32),
         ("settings.follow_rotation", st.follow_rotation as i32),
@@ -3098,6 +3099,7 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         ("settings.pen.valid", st.pen_calib.valid as i32),
         ("settings.touch.valid", st.touch_calib.valid as i32),
         ("settings.eraser_mode", st.eraser_mode),
+        ("settings.highlighter_tip", st.highlighter_tip),
         ("settings.white", st.white as i32),
         ("settings.shortcuts_enabled", st.shortcuts_enabled as i32),
         ("settings.controller", st.controller as i32),

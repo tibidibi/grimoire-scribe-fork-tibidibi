@@ -412,7 +412,7 @@ pub struct BrushState {
     /// after the dab) are pushed here (the exact-area lasso cuts a stroke at its own dabs, lasso.rs
     /// stroke_dabs). None = nothing kept (every draw).
     pub dab_log: Option<Vec<(PenSample, f32, f32, f32)>>,
-    /// Per-stroke coverage for marker strokes (TIP_HIGHLIGHTER_MARKER), allocated on the first
+    /// Per-stroke coverage for marker and even strokes (hl_tip_layered), allocated on the first
     /// drawn dab: the dabs of one pass over a pixel never stack (no vertical dab stripes), and the
     /// pen coming back over it starts a new layer on top. None for every other tool and dry brush.
     stroke_cov: Option<Box<StrokeCov>>,
@@ -493,17 +493,36 @@ pub const TIP_HIGHLIGHTER_VERTICAL: u8 = 1;
 /// stripes), and every time the pen comes back over a spot, in the same stroke or another, it darkens
 /// it once more, toward the ink's own gray
 pub const TIP_HIGHLIGHTER_MARKER: u8 = 2;
+/// the highlighter's vertical edge drawn as one even shade a stroke: the marker's, without its darker
+/// passes (a stroke never darkens itself; another stroke over it still does)
+pub const TIP_HIGHLIGHTER_EVEN: u8 = 3;
+/// The highlighter's tips Pen feel offers, in its Tip row's order (settings.ini highlighter_tip, HL_TIP_NAMES).
+pub const HL_TIPS: [u8; 3] = [TIP_HIGHLIGHTER_VERTICAL, TIP_HIGHLIGHTER_MARKER, TIP_HIGHLIGHTER_EVEN];
+/// settings.ini highlighter_tip's values, by HL_TIPS' order.
+pub const HL_TIP_NAMES: [&str; 3] = ["classic", "marker", "even"];
+/// The highlighter's tip when settings.ini names none: Classic, as every version before the choice drew it.
+pub const HL_TIP_DEFAULT: i32 = 0;
+/// The tip new highlighter strokes get: HL_TIPS[settings.highlighter_tip] (brush_set_highlighter_tip).
+static HL_TIP: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(HL_TIPS[HL_TIP_DEFAULT as usize]);
+/// Picks the tip of the highlighter's strokes drawn from now on, by its place in HL_TIPS.
+pub fn brush_set_highlighter_tip(i: i32) {
+    HL_TIP.store(HL_TIPS[i.clamp(0, HL_TIPS.len() as i32 - 1) as usize], std::sync::atomic::Ordering::Relaxed);
+}
 /// The tip this version gives new strokes of tool t.
 pub fn brush_tip_current(t: ToolKind) -> u8 {
     if t == TOOL_HIGHLIGHTER {
-        TIP_HIGHLIGHTER_MARKER
+        HL_TIP.load(std::sync::atomic::Ordering::Relaxed)
     } else {
         TIP_FIRST
     }
 }
+/// Whether tip v of the highlighter is one of its layered ones (marker or even): per-stroke coverage, finer dabs.
+pub fn hl_tip_layered(v: u8) -> bool {
+    v == TIP_HIGHLIGHTER_MARKER || v == TIP_HIGHLIGHTER_EVEN
+}
 /// Whether this version knows tip variant v of tool t (it draws an unknown one with the current tip).
 pub fn brush_tip_known(t: ToolKind, v: u8) -> bool {
-    v == TIP_FIRST || (t == TOOL_HIGHLIGHTER && (v == TIP_HIGHLIGHTER_VERTICAL || v == TIP_HIGHLIGHTER_MARKER))
+    v == TIP_FIRST || (t == TOOL_HIGHLIGHTER && (v == TIP_HIGHLIGHTER_VERTICAL || hl_tip_layered(v)))
 }
 
 // Per-tool look that is not user-tweakable.
@@ -529,8 +548,11 @@ struct ToolLook {
     /// italic: an ellipse at a fixed 40 degrees (fountain pen); broad edge: a
     /// square-cut flat nib turned by the pen's lean (calligraphy)
     nib: NibKind,
-    /// felt marker: dabs of one pass never stack, each new pass darkens (TIP_HIGHLIGHTER_MARKER)
+    /// felt marker: dabs of one pass never stack, each new pass darkens (TIP_HIGHLIGHTER_MARKER, and
+    /// TIP_HIGHLIGHTER_EVEN without repass)
     marker: bool,
+    /// a marker stroke coming back over a spot darkens it again (TIP_HIGHLIGHTER_MARKER)
+    repass: bool,
     // Graphite only (pencils use the defaults):
     /// tooth sampled at twice the scale: clumpy charcoal grit
     coarse: bool,
@@ -565,8 +587,9 @@ fn look_of(t: ToolKind, tip: u8) -> ToolLook {
             core: 0.0,
             jitter: 0.0,
             graphite: false,
-            nib: if tip == TIP_HIGHLIGHTER_VERTICAL || tip == TIP_HIGHLIGHTER_MARKER { NibKind::Vertical } else { NibKind::None },
-            marker: tip == TIP_HIGHLIGHTER_MARKER,
+            nib: if tip == TIP_HIGHLIGHTER_VERTICAL || hl_tip_layered(tip) { NibKind::Vertical } else { NibKind::None },
+            marker: hl_tip_layered(tip),
+            repass: tip == TIP_HIGHLIGHTER_MARKER,
             ..z
         },
         TOOL_FOUNTAIN => ToolLook { ink: 8, rim: 0.10, core: 0.0, jitter: 0.0, graphite: false, nib: NibKind::Italic, ..z },
@@ -581,6 +604,7 @@ fn look_of(t: ToolKind, tip: u8) -> ToolLook {
             graphite: true,
             nib: NibKind::None,
             marker: false,
+            repass: false,
             coarse: true,
             rough: 0.95,
             edge: 0.32,
@@ -752,7 +776,7 @@ fn spacing_for(r: f32) -> f32 {
 }
 
 fn spacing_for_brush(b: &BrushState, r: f32) -> f32 {
-    if b.tool == TOOL_HIGHLIGHTER && b.tip == TIP_HIGHLIGHTER_MARKER {
+    if b.tool == TOOL_HIGHLIGHTER && hl_tip_layered(b.tip) {
         // Fine enough that adjacent vertical chisel dabs overlap smoothly along horizontal,
         // diagonal and vertical strokes without scalloping; a pass keeps its maximum coverage, so they never stack.
         (0.05 * r).clamp(0.5, 1.5)
@@ -947,7 +971,7 @@ fn stamp_as<const ERASE: bool, const DRY: bool>(b: &mut BrushState, c: &mut Canv
         let r_in = fmla(r, 1.0 - lk.rim, -0.5).max(0.0);
         let r_out = r + 0.5;
         let tooth: &[u8] = TOOTH.get_or_init(tooth_init);
-        stamp_marker::<ERASE>(b, c, s, box_, mask, lk.ink, op, r_in, r_out, g_eff, tooth);
+        stamp_marker::<ERASE>(b, c, s, box_, mask, lk.ink, lk.repass, op, r_in, r_out, g_eff, tooth);
         return (box_, r);
     }
     let pr = if grain > 0.0 { brush_pressure(&b.params, s.pressure) } else { 0.0 };
@@ -1157,6 +1181,7 @@ fn stamp_as<const ERASE: bool, const DRY: bool>(b: &mut BrushState, c: &mut Canv
 /// no dab covered for MARKER_GAP of the pen's travel and covered again is a new pass: the layer is
 /// laid down and a new one starts over the pixel as it now is, so it darkens once more, each pass
 /// less than the last, toward the ink's gray. A new stroke starts with no layers and darkens too.
+/// Without `repass` (TIP_HIGHLIGHTER_EVEN) a pixel keeps one layer for the whole stroke.
 #[allow(clippy::too_many_arguments)]
 fn stamp_marker<const ERASE: bool>(
     b: &mut BrushState,
@@ -1165,6 +1190,7 @@ fn stamp_marker<const ERASE: bool>(
     box_: Rect,
     mask: Option<&TileMask>,
     ink: u8,
+    repass: bool,
     op: f32,
     r_in: f32,
     r_out: f32,
@@ -1220,7 +1246,7 @@ fn stamp_marker<const ERASE: bool>(
                     }
                 }
                 let slot = cov.entry_mut(x, y);
-                if slot.cov != 0 && here - slot.at > gap {
+                if repass && slot.cov != 0 && here - slot.at > gap {
                     slot.cov = 0; // the pen is back: a new pass
                 }
                 slot.at = here;
