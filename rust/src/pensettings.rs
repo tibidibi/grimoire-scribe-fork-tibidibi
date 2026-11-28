@@ -512,8 +512,7 @@ fn draw_all(a: &mut App) {
         i += 1;
     }
     if tab == TOOL_HIGHLIGHTER {
-        // Its colour (settings.ini highlighter_color): the name, then the seven as one strip, the one in use dark, as
-        // the eraser's row has its two.
+        // Its colour (settings.ini highlighter_color): the name, then the seven as one strip, the one in use gray.
         let cur = clampi(a.settings.highlighter_color, 0, HighlighterColor::COUNT as i32 - 1);
         let App { screen: c, ps, .. } = &mut *a;
         let s = ps.as_deref_mut().expect("Pen feel's state");
@@ -524,10 +523,13 @@ fn draw_all(a: &mut App) {
         let name = tr("Color:");
         ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), Rect { x: row.x, y: row.y, w: name_w - ui_px(16.0), h: row.h }, name, 2, false, 0);
         let strip = Rect { x: row.x + name_w, y: row.y, w: row.w - name_w, h: row.h };
-        let segs = crate::library::settings_strip(c, strip, HighlighterColor::COUNT as i32, cur);
+        // The one in use is a gray box under black letters (a dark segment's white letters hid which colour it is).
+        let segs = crate::library::settings_strip(c, strip, HighlighterColor::COUNT as i32, -1);
         for (i, r) in segs.iter().enumerate().take(HighlighterColor::COUNT) {
-            let on = i as i32 == cur;
-            ui_text(c, FontFace::Caps, ui_small_size(), ui_small_size(), rect_inflate(*r, -ui_px(8.0)), c_("highlighter color", HL_COLOR_NAMES[i]), 1, true, if on { 255 } else { 0 });
+            if i as i32 == cur {
+                canvas_round_rect(c, rect_inflate(*r, -ui_px(8.0)), ui_px(10.0), 190, true, 0);
+            }
+            ui_text(c, FontFace::Caps, ui_small_size(), ui_small_size(), rect_inflate(*r, -ui_px(8.0)), c_("highlighter color", HL_COLOR_NAMES[i]), 1, true, 0);
             hits_add(&mut s.hits, *r, H_HL_COLOR, i as i32);
         }
         return;
