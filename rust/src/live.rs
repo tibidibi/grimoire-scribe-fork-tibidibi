@@ -335,7 +335,8 @@ struct Frame {
 fn frame_layout(w: i32, h: i32) -> (usize, usize, usize) {
     let px_len = (w as usize) * (h as usize);
     let toast_cap = ((w.max(h) as usize) * (ui_toast_max_h().max(1) as usize)).min(px_len) * live_layer_bpp(LIVE_LAYER_TOAST);
-    (px_len, toast_cap, SHARED_SIZE + px_len * LIVE_LAYERS + toast_cap)
+    // (after the layers: each pixel's highlighter colour, live_push)
+    (px_len, toast_cap, SHARED_SIZE + px_len * LIVE_LAYERS + toast_cap + px_len)
 }
 
 impl Frame {
@@ -364,6 +365,12 @@ impl Frame {
         } else {
             self.px_len
         }
+    }
+    /// The first byte of the pixels' highlighter colours (px_len bytes, HighlighterColor's index, 0 for none),
+    /// read and written in short copies as px.
+    fn col(&self) -> *mut u8 {
+        // SAFETY: frame_layout puts px_len colour bytes after the toast's toast_cap, the mapping's end.
+        unsafe { self.px().add(self.px_len * LIVE_LAYERS + self.toast_cap) }
     }
     /// The first byte of layer i's buffer (layer_cap(i) bytes), read and written in short copies as px.
     fn layer_px(&self, i: usize) -> *mut u8 {
@@ -460,7 +467,7 @@ pub fn live_runs(words: &[u32; LIVE_WORDS], w: i32, h: i32, out: &mut [Rect]) ->
 /// pixels (r.h rows of r.w), sent the w-wide screen as the browser has it. Each part is a stretch of
 /// whole tiles of the run whose pixels differ, so a wide redraw that changed one tile sends that
 /// tile alone. At most out.len() parts: the last then reaches over the rest that changed.
-pub fn live_changed_parts(sent: &[u8], w: i32, snap: &[u8], r: Rect, out: &mut [Rect]) -> usize {
+pub fn live_changed_parts(sent: &[u8], w: i32, snap: &[u8], cols: Option<(&[u8], &[u8])>, r: Rect, out: &mut [Rect]) -> usize {
     let (rw, rx) = (r.w.max(0) as usize, r.x as usize);
     let mut n = 0usize;
     let mut open = false;
@@ -469,7 +476,7 @@ pub fn live_changed_parts(sent: &[u8], w: i32, snap: &[u8], r: Rect, out: &mut [
         let cw = (LIVE_TILE as usize).min(rw - cx);
         let changed = (0..r.h.max(0) as usize).any(|y| {
             let at = (r.y as usize + y) * w as usize + rx + cx;
-            sent[at..at + cw] != snap[y * rw + cx..][..cw]
+            sent[at..at + cw] != snap[y * rw + cx..][..cw] || cols.is_some_and(|(sc, nc)| sc[at..at + cw] != nc[y * rw + cx..][..cw])
         });
         if changed {
             if open || n == out.len() {
@@ -485,6 +492,23 @@ pub fn live_changed_parts(sent: &[u8], w: i32, snap: &[u8], r: Rect, out: &mut [
         cx += cw;
     }
     n
+}
+
+/// The w x h part at the start of tile (rows stride apart) as RGB, each pixel tagged with a highlighter colour
+/// in col (the same layout) in that colour (luts: fbpack_tint_luts in R G B order), the others gray; None when
+/// no pixel of it has a colour (the part goes gray, as before), or no memory.
+pub fn live_part_rgb(tile: &[u8], col: &[u8], stride: usize, w: usize, h: usize, luts: &[FbTintLut]) -> Option<Vec<u8>> {
+    if !(0..h).any(|y| col[y * stride..][..w].iter().any(|&c| c != 0)) {
+        return None;
+    }
+    let mut rgb = Vec::new();
+    rgb.try_reserve_exact(w * h * 3).ok()?;
+    for y in 0..h {
+        for (&g, &c) in tile[y * stride..][..w].iter().zip(&col[y * stride..][..w]) {
+            rgb.extend_from_slice(&luts.get(c as usize).filter(|_| c != 0).map_or([g; 3], |l| l[g as usize]));
+        }
+    }
+    Some(rgb)
 }
 
 pub fn live_frame_header(out: &mut [u8; 5], len: u32, type_: u8) {
@@ -714,6 +738,19 @@ pub fn live_push(screen: &Canvas, r: Rect) {
         // SAFETY: the row (y, r.x..r.x + r.w) is inside the w * h pixel bytes of the mapping (r is
         // cut to the screen), and `from` is a slice of the caller's canvas, a different allocation.
         unsafe { std::ptr::copy_nonoverlapping(from.as_ptr(), f.px().add((y as usize) * (w as usize) + r.x as usize), r.w as usize) };
+        // Its highlighter colours (Canvas::tint, tagged while Live view is on): none where the screen has no tags.
+        let at = (y as usize) * (screen.stride as usize) + r.x as usize;
+        // SAFETY: the same row's bytes in the frame's colour plane (px_len bytes, as the pixels).
+        let to = unsafe { f.col().add((y as usize) * (w as usize) + r.x as usize) };
+        if screen.tint.is_empty() {
+            // SAFETY: as above, r.w bytes of that row.
+            unsafe { std::ptr::write_bytes(to, 0, r.w as usize) };
+        } else {
+            for i in 0..r.w as usize {
+                // SAFETY: as above, byte i < r.w of that row.
+                unsafe { *to.add(i) = canvas_tint_color(screen, at + i) };
+            }
+        }
     }
     // Marked after the copy: a viewer that read a tile while it was being written sees it marked
     // again, and sends it again whole.
@@ -727,6 +764,23 @@ pub fn live_push(screen: &Canvas, r: Rect) {
         }
     }
     wake_tiles();
+}
+
+/// How many pixels of rect r of the frame have a highlighter colour (what the browsers are sent in colour);
+/// -1 while Live view is off. For the runner's live.colored.
+pub fn live_colored(r: Rect) -> i32 {
+    let Some(f) = frame() else { return -1 };
+    let sh = f.sh();
+    let (w, h) = (sh.w.load(SeqCst) as i32, sh.h.load(SeqCst) as i32);
+    let r = rect_intersect(r, Rect { x: 0, y: 0, w, h });
+    let mut n = 0;
+    for y in r.y..r.y + r.h {
+        for x in r.x..r.x + r.w {
+            // SAFETY: (x, y) is inside the w x h screen, so its byte is inside the colour plane.
+            n += (unsafe { *f.col().add((y * w + x) as usize) } != 0) as i32;
+        }
+    }
+    n
 }
 
 /// The screen turned (w x h now): a new hello on both streams, every tile again, the pen away until
@@ -743,6 +797,8 @@ pub fn live_resize(w: i32, h: i32) {
     set_ack(sh, 0, 0, sh.ack_ink.load(SeqCst)); // (the turned screen's first flush says it again)
     // SAFETY: px() is the start of the w * h pixel bytes (w * h was checked against the frame's).
     unsafe { std::ptr::write_bytes(f.px(), 255, (w as usize) * (h as usize)) };
+    // SAFETY: col() is the start of the px_len colour bytes.
+    unsafe { std::ptr::write_bytes(f.col(), 0, f.px_len) };
     for layer in sh.layers.iter() {
         layer.write(&[0u8; 20]); // (on the screen before the turn: the turned one's flush tells them again)
     }
@@ -2438,11 +2494,22 @@ Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\
     let cap = f.px_len();
     let mut sent: Vec<u8> = Vec::new();
     let mut tile: Vec<u8> = Vec::new();
-    if sent.try_reserve_exact(cap).is_err() || tile.try_reserve_exact(LIVE_TILE as usize * 4096).is_err() || !send_all(fd, HEAD) {
+    // (the same for the pixels' highlighter colours)
+    let mut sent_col: Vec<u8> = Vec::new();
+    let mut tile_col: Vec<u8> = Vec::new();
+    if sent.try_reserve_exact(cap).is_err()
+        || tile.try_reserve_exact(LIVE_TILE as usize * 4096).is_err()
+        || sent_col.try_reserve_exact(cap).is_err()
+        || tile_col.try_reserve_exact(LIVE_TILE as usize * 4096).is_err()
+        || !send_all(fd, HEAD)
+    {
         child_exit();
     }
     sent.resize(cap, 0);
     tile.resize(LIVE_TILE as usize * 4096, 0);
+    sent_col.resize(cap, 0);
+    tile_col.resize(LIVE_TILE as usize * 4096, 0);
+    let luts = fbpack_tint_luts([0, 1, 2]);
     let mut layer_buf: Vec<u8> = Vec::new();
     let mut epoch: u32 = 0;
     let mut last_batch: u32 = 0;
@@ -2494,6 +2561,7 @@ Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\
             w = sh.w.load(SeqCst) as i32;
             h = sh.h.load(SeqCst) as i32;
             sent.fill(255); // the browser starts from white: send every tile that is not
+            sent_col.fill(0);
             for mark in dirty.iter() {
                 mark.store(0xFFFFFFFF, SeqCst);
             }
@@ -2548,6 +2616,9 @@ Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\
                         // frame's pixel bytes (w and h are the epoch's); the copy is one memcpy
                         // of bytes the main loop may be rewriting (benign: see live_push).
                         unsafe { std::ptr::copy_nonoverlapping(f.px().add(at) as *const u8, row.as_mut_ptr(), r.w as usize) };
+                        let crow = &mut tile_col[y * r.w as usize..][..r.w as usize];
+                        // SAFETY: the same row of the frame's colour plane (px_len bytes, as the pixels).
+                        unsafe { std::ptr::copy_nonoverlapping(f.col().add(at) as *const u8, crow.as_mut_ptr(), r.w as usize) };
                     }
                     fence(SeqCst);
                     if sh.state.load(SeqCst) != LIVE_AWAKE as u32 || sh.epoch.load(SeqCst) != epoch {
@@ -2557,13 +2628,18 @@ Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\
                     }
                     // Only the tiles of the run that changed, each stretch of them a PNG of its own.
                     let mut parts = [RECT_EMPTY; 32];
-                    let np = live_changed_parts(&sent, w, &tile, r, &mut parts);
+                    let np = live_changed_parts(&sent, w, &tile, Some((&sent_col, &tile_col)), r, &mut parts);
                     for &p in parts[..np].iter() {
                         let off = (p.x - r.x) as usize;
                         // No memory for the PNG: its marks back for the next try, which waits for a
                         // wake and the batches' pace like any other (a retry at once would spin while
                         // the memory stays short).
-                        let Some(png) = Png::of_part(&tile[off..], r.w, p.w, p.h) else {
+                        // A part with highlighter colour in it goes as RGB, the others gray as before.
+                        let png = match live_part_rgb(&tile[off..], &tile_col[off..], r.w as usize, p.w as usize, p.h as usize, &luts) {
+                            Some(rgb) => Png::of_rows(&rgb, p.w * 3, p.w, p.h, 3),
+                            None => Png::of_part(&tile[off..], r.w, p.w, p.h),
+                        };
+                        let Some(png) = png else {
                             for i in 0..LIVE_WORDS {
                                 dirty[i].fetch_or(words[i], SeqCst);
                             }
@@ -2583,6 +2659,7 @@ Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\
                         for y in 0..p.h as usize {
                             let at = (p.y as usize + y) * (w as usize) + p.x as usize;
                             sent[at..at + p.w as usize].copy_from_slice(&tile[y * r.w as usize + off..][..p.w as usize]);
+                            sent_col[at..at + p.w as usize].copy_from_slice(&tile_col[y * r.w as usize + off..][..p.w as usize]);
                         }
                         out += 1;
                     }

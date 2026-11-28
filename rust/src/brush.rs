@@ -368,6 +368,8 @@ pub fn brush_nib_angle(p: &ToolParams, tilt_x: f32, tilt_y: f32) -> f32 {
 #[derive(Clone, Debug, Default)]
 pub struct BrushState {
     pub tool: ToolKind,
+    /// a highlighter stroke's colour (stroke_highlighter_color's index; stroke_brush_begin), 0 gray
+    pub hl_color: u8,
     pub params: ToolParams,
     pub seed: u32,
     pub dpi: f32,
@@ -671,8 +673,8 @@ fn spacing_for(r: f32) -> f32 {
 // Where a dab's pixels go: ink deposited, or for an erase stroke the paper restored.
 struct DabTarget<'a> {
     ink: u8,
-    /// a highlighter dab on a colour panel: tag what it inks (Canvas::tint)
-    tint: bool,
+    /// a coloured highlighter dab while canvas_tint_on: its colour's tag (index << 8, Canvas::tint), 0 none
+    tint: u16,
     /// erase: None = white
     paper: Option<&'a [u8]>,
     x0: i32,
@@ -689,10 +691,12 @@ struct DabTarget<'a> {
 fn put_px<const ERASE: bool>(t: &mut DabTarget, c: &mut Canvas, x: i32, y: i32, ad: f32, a: f32, paper: u8) {
     if !ERASE {
         // (stamp_as clips the dab's box to the canvas's clip, so every pixel here is inside it)
+        let at = (y * c.stride + x) as usize;
+        let was = c.px[at];
         canvas_deposit_px_in(c, x, y, t.ink, ad);
-        if t.tint {
-            let at = (y * c.stride + x) as usize;
-            c.tint[at] = c.px[at];
+        // (only what it inked: a pixel it left as it was, darker ink or a rule under it, keeps its own tag)
+        if t.tint != 0 && c.px[at] != was {
+            c.tint[at] = t.tint | c.px[at] as u16;
         }
         return;
     }
@@ -856,7 +860,11 @@ fn stamp_as<const ERASE: bool, const DRY: bool>(b: &mut BrushState, c: &mut Canv
     let edge_w = (r * lk.edge).max(0.9);
     // (the paper is shared with whoever made it: a count taken for the dab, not a copy)
     let paper_rc = b.paper.clone();
-    let tint = !ERASE && b.tool == TOOL_HIGHLIGHTER && crate::canvas::CANVAS_TINT.load(Ordering::Relaxed) && canvas_tint_alloc(c);
+    let tint = if !ERASE && b.tool == TOOL_HIGHLIGHTER && b.hl_color != 0 && crate::canvas::canvas_tint_on() && canvas_tint_alloc(c) {
+        (b.hl_color as u16) << 8
+    } else {
+        0
+    };
     let mut tg = DabTarget { ink: lk.ink, tint, paper: paper_rc.as_deref().map(|v| &v[..]), x0: b.paper_x0, y0: b.paper_y0, stride: b.paper_stride, restored: false };
     let seed = b.seed;
     let tooth: &[u8] = TOOTH.get_or_init(tooth_init);

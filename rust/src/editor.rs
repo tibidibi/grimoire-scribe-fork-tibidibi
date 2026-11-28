@@ -2119,9 +2119,8 @@ fn blit_view(a: &mut App, r: Rect) {
     blit_tint(screen, &s.page_canvas, s.zoom, s.ox, s.oy, r);
 }
 
-// After either blit above: the highlighter tint (Canvas::tint, colour panels only) of the screen
-// rect r, taken from pc's nearest pixel. A page with no tint clears the rect's; gray panels never
-// get here with one.
+// After either blit above: the highlighter tint (Canvas::tint, while canvas_tint_on) of the screen
+// rect r, taken from pc's nearest pixel with its colour. A page with no tint clears the rect's.
 fn blit_tint(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f32, r: Rect) {
     if pc.tint.is_empty() {
         canvas_tint_clear(screen, r);
@@ -2135,8 +2134,8 @@ fn blit_tint(screen: &mut Canvas, pc: &Canvas, zoom: f32, ox: f32, oy: f32, r: R
         let py = ((y as f32 + 0.5) / zoom + oy).floor() as i32;
         let at = (y * screen.stride + r.x) as usize;
         for (i, &sx) in ix.iter().enumerate() {
-            let on = py >= 0 && py < pc.h && sx >= 0 && sx < pc.w && canvas_tinted(pc, (py * pc.stride + sx) as usize);
-            screen.tint[at + i] = if on { screen.px[at + i] } else { 0 };
+            let col = if py >= 0 && py < pc.h && sx >= 0 && sx < pc.w { canvas_tint_color(pc, (py * pc.stride + sx) as usize) } else { 0 };
+            screen.tint[at + i] = if col != 0 { (col as u16) << 8 | screen.px[at + i] as u16 } else { 0 };
         }
     }
 }
@@ -4242,7 +4241,9 @@ fn render_page_full(a: &mut App) {
     // drawing every stroke again.
     let pid = s.open_pid();
     let layered = s.open_page().is_some_and(page_layered);
-    let kept = page_is_its_file(s) && s.page_ix().is_some() && !s.page_canvas.px.is_empty()
+    // (a kept drawing has no highlighter tags: a page with coloured highlights is drawn while they are on)
+    let tags = canvas_tint_on() && s.open_page().is_some_and(|p| p.strokes.iter().any(|x| stroke_highlighter_color(x) != HighlighterColor::Gray));
+    let kept = page_is_its_file(s) && s.page_ix().is_some() && !s.page_canvas.px.is_empty() && !tags
         && store_load_page_render(&s.nb, pid, s.pgw, s.pgh, &mut s.page_canvas, layered);
     s.page_kept = kept;
     if kept {
@@ -4825,6 +4826,22 @@ pub fn editor_picture_made(a: &mut App) {
     }
     s.canvas_page = 0;
     s.paper_stale = true; // (what erase strokes restore toward: drawn white too)
+    if a.scr == ScreenId::Editor && !a.asleep && !editor_busy(a) && !ed_ref(a).page_canvas.px.is_empty() {
+        render_page_full(a);
+        compose_all(a, RefreshMode::Ui);
+    }
+}
+
+/// Highlighter tags (canvas_tint_on) just turned on, for Live view: the page and the pages kept beside it were
+/// drawn without them, so the open page is drawn again (with its highlights' colours) and the others when they
+/// come. Nothing when no page is in front.
+pub fn editor_tint_changed(a: &mut App) {
+    let Some(s) = a.ed.as_deref_mut() else { return };
+    if !s.open {
+        return;
+    }
+    cache_free(s);
+    s.canvas_page = 0;
     if a.scr == ScreenId::Editor && !a.asleep && !editor_busy(a) && !ed_ref(a).page_canvas.px.is_empty() {
         render_page_full(a);
         compose_all(a, RefreshMode::Ui);

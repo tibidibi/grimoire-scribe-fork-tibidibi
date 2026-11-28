@@ -41,6 +41,11 @@ pub fn fbpack_tint_lut(rgb: [u8; 3], order: [usize; 3]) -> Box<FbTintLut> {
     lut
 }
 
+/// fbpack_tint_lut for each highlighter colour, by HighlighterColor's index (index 0, Gray, is never tinted).
+pub fn fbpack_tint_luts(order: [usize; 3]) -> Vec<FbTintLut> {
+    (0..HighlighterColor::COUNT as i32).map(|i| *fbpack_tint_lut(HighlighterColor::from_index(i).rgb().unwrap_or([255; 3]), order)).collect()
+}
+
 #[inline]
 fn dither_toward(v: i32, g_raw: u8, bayer: &[u8], bx: usize, invert: bool) -> Option<u8> {
     if v == 0 {
@@ -90,9 +95,10 @@ pub fn fbpack_row_cached(
     invert: bool,
     fast: bool,
     known: bool,
-    // 32 bpp only: the source row's highlighter tint (Canvas::tint, indexed like src) and its colours.
-    // Fast (DU) frames are black and white: they stay gray, and the settle after them colours.
-    tint: Option<(&[u8], &FbTintLut)>,
+    // 32 bpp only: the source row's highlighter tint (Canvas::tint, indexed like src) and the colours'
+    // tables (fbpack_tint_luts). Fast (DU) frames are black and white: they stay gray, and the settle
+    // after them colours.
+    tint: Option<(&[u16], &[FbTintLut])>,
 ) {
     if width <= 0 || (bpp != 8 && bpp != 32) {
         return;
@@ -290,8 +296,8 @@ pub fn fbpack_row_cached(
         }
         if bpp == 32 {
             let c = match tint {
-                Some((t, lut)) if !fast && t[i] != 0 && t[i] == src[i] => {
-                    let c = lut[src[i] as usize];
+                Some((t, luts)) if !fast && t[i] & 0xFF != 0 && (t[i] & 0xFF) as u8 == src[i] && (1..luts.len()).contains(&((t[i] >> 8) as usize)) => {
+                    let c = luts[(t[i] >> 8) as usize][src[i] as usize];
                     if invert { [255 - c[0], 255 - c[1], 255 - c[2]] } else { c }
                 }
                 _ => [out; 3],

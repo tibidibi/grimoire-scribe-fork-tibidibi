@@ -279,3 +279,28 @@ fn colorful_highlighter_pdf_and_png_export_and_cache() {
     page_free(p1);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// While tags are on (Live view, a colour panel), each highlighter stroke tags the pixels it inks with its own
+// colour (Canvas::tint), a Gray one none; off, no canvas gets a tint plane.
+#[test]
+fn each_highlight_tags_its_own_colour() {
+    let mut pg = page_new(400, 300, PAPER_BLANK);
+    for (y, c) in [(50.0, HighlighterColor::Blue), (150.0, HighlighterColor::Yellow), (250.0, HighlighterColor::Gray)] {
+        let mut s = hl_line(40.0, y, 360.0, y, 0.5, 90 + y as u32, TIP_HIGHLIGHTER_VERTICAL);
+        s.ext[0] = c as u8;
+        page_add(&mut pg, s);
+    }
+    let full = Rect { x: 0, y: 0, w: 400, h: 300 };
+    let mut c = Canvas::default();
+    assert_eq!(canvas_init(&mut c, 400, 300), 0);
+    page_render(&mut c, &pg, full, DPI);
+    assert!(c.tint.is_empty(), "tags off: no plane");
+    grimoire::canvas::CANVAS_TINT_LIVE.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(canvas_init(&mut c, 400, 300), 0);
+    page_render(&mut c, &pg, full, DPI);
+    grimoire::canvas::CANVAS_TINT_LIVE.store(false, std::sync::atomic::Ordering::Relaxed);
+    let at = |y: i32| canvas_tint_color(&c, (y * c.stride + 200) as usize);
+    assert_eq!((at(50), at(150), at(250), at(100)), (HighlighterColor::Blue as u8, HighlighterColor::Yellow as u8, 0, 0));
+    canvas_free(&mut c);
+    page_free(pg);
+}

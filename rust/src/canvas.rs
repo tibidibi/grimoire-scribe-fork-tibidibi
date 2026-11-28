@@ -13,15 +13,25 @@ pub struct Canvas {
     pub stride: i32,
     /// all drawing is clipped to this AND to the canvas bounds
     pub clip: Rect,
-    /// Highlighter tint (colour panels only, see CANVAS_TINT): empty, or one byte per px. A pixel is
-    /// the highlighter's colour while tint[i] != 0 && tint[i] == px[i]: whatever draws over it later
-    /// (UI, ink, an eraser) changes px and so drops the tint without knowing about it.
-    pub tint: Vec<u8>,
+    /// Highlighter tint (while canvas_tint_on, see CANVAS_TINT): empty, or one u16 per px, the gray the
+    /// highlighter left (low byte) and its stroke's colour (high byte: HighlighterColor's index). A pixel
+    /// is in that colour while the low byte != 0 and == px[i]: whatever draws over it later (UI, ink, an
+    /// eraser) changes px and so drops the tint without knowing about it.
+    pub tint: Vec<u16>,
 }
 
 /// On for a colour panel (set by the display at open): highlighter ink then tags the canvas it lands
-/// on (Canvas::tint), and blits carry the tags to the screen. Off, no canvas ever gets a tint plane.
+/// on (Canvas::tint), and blits carry the tags to the screen. Off, and Live view off, no canvas ever
+/// gets a tint plane.
 pub static CANVAS_TINT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// On while Live view runs (app.rs): a gray panel tags too, so the browser shows the highlights' colours.
+pub static CANVAS_TINT_LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether highlighter ink tags the canvases it lands on now: a colour panel, or Live view on.
+pub fn canvas_tint_on() -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    CANVAS_TINT.load(Relaxed) || CANVAS_TINT_LIVE.load(Relaxed)
+}
 
 /// Gives c a tint plane (all untinted) if it has none; false for a dry canvas.
 pub fn canvas_tint_alloc(c: &mut Canvas) -> bool {
@@ -42,10 +52,13 @@ pub fn canvas_tint_clear(c: &mut Canvas, r: Rect) {
     }
 }
 
-/// Whether pixel i of c shows the highlighter's colour.
+/// The colour pixel i of c shows (HighlighterColor's index), 0 for none.
 #[inline]
-pub fn canvas_tinted(c: &Canvas, i: usize) -> bool {
-    !c.tint.is_empty() && c.tint[i] != 0 && c.tint[i] == c.px[i]
+pub fn canvas_tint_color(c: &Canvas, i: usize) -> u8 {
+    match c.tint.get(i) {
+        Some(&t) if t & 0xFF != 0 && (t & 0xFF) as u8 == c.px[i] => (t >> 8) as u8,
+        _ => 0,
+    }
 }
 
 /// allocates, fills white, clip = full. -1 when the memory is not there (the C's malloc failing:

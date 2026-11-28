@@ -139,8 +139,8 @@ struct State {
     g_mdp_wait: bool,
     /// colour panel: the framebuffer byte of R, G and B (fb_var_screeninfo's offsets)
     g_rgb_order: [usize; 3],
-    /// the highlighter colour (HighlighterColor index) and its fbpack_tint_lut, made at the first need
-    g_tint: Option<(i32, Box<FbTintLut>)>,
+    /// the highlighter colours' fbpack_tint_luts, made at the first need
+    g_tint: Option<Vec<FbTintLut>>,
     last_fast_wait: bool,
     /// waits logged (the first few, for a tester's log)
     g_mdp_logged: i32,
@@ -1063,21 +1063,18 @@ fn copy_row(st: &mut State, s: &Canvas, r: Rect, y: i32) -> bool {
     let previous_step = (fy1 - fy0) as isize * st.g_previous.stride as isize + (fx1 - fx0) as isize;
     let flip_px = if st.g_st.bpp == 8 { st.g_st.inverted_grayscale != st.g_invert } else { st.g_invert };
     let (bpp, live, known) = (st.g_st.bpp as i32, st.g_live, st.g_frame_known);
-    // The highlighter's colour (Canvas::tint) on a colour panel; its table made again when it changes.
+    // The highlighters' colours (Canvas::tint: each pixel its stroke's) on a colour panel.
     let tint = if bpp == 32 && !s.tint.is_empty() {
-        export_highlighter_color().rgb().map(|rgb| {
-            let c = export_highlighter_color() as i32;
-            if st.g_tint.as_ref().is_none_or(|t| t.0 != c) {
-                st.g_tint = Some((c, fbpack_tint_lut(rgb, st.g_rgb_order)));
-            }
-            &s.tint[y as usize * s.stride as usize + r.x as usize..]
-        })
+        if st.g_tint.is_none() {
+            st.g_tint = Some(fbpack_tint_luts(st.g_rgb_order));
+        }
+        Some(&s.tint[y as usize * s.stride as usize + r.x as usize..])
     } else {
         None
     };
     let previous = if st.g_previous.px.is_empty() { None } else { Some(&mut st.g_previous.px[..]) };
     let shown = if st.g_shown.px.is_empty() { None } else { Some(&mut st.g_shown.px[..]) };
-    let tint = tint.map(|t| (t, &**st.g_tint.as_ref().map(|x| &x.1).unwrap()));
+    let tint = tint.map(|t| (t, &st.g_tint.as_ref().unwrap()[..]));
     fbpack_row_cached(
         &mut st.g_fb[..],
         off as usize,
@@ -1364,7 +1361,7 @@ pub fn display_find_overwrite(screen: &Canvas, skip: Rect, where_: &mut Rect) ->
                     continue;
                 }
                 // (a highlighter pixel in colour averages to another gray than the canvas's)
-                if canvas_tinted(screen, y as usize * screen.stride as usize + x as usize) {
+                if canvas_tint_color(screen, y as usize * screen.stride as usize + x as usize) != 0 {
                     continue;
                 }
                 let want = screen.px[y as usize * screen.stride as usize + x as usize];
@@ -1421,7 +1418,7 @@ pub fn display_band_overwritten(screen: &Canvas, band: Rect, skip: Rect) -> bool
                     continue;
                 }
                 // (a highlighter pixel in colour averages to another gray than the canvas's)
-                if canvas_tinted(screen, y as usize * screen.stride as usize + x as usize) {
+                if canvas_tint_color(screen, y as usize * screen.stride as usize + x as usize) != 0 {
                     continue;
                 }
                 let want = screen.px[y as usize * screen.stride as usize + x as usize];

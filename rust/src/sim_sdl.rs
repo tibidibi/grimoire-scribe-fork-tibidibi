@@ -135,7 +135,7 @@ struct State {
     /// GRIMOIRE_SIM_COLOR=1: a colour panel (the Scribe Colorsoft's 32 bpp, B G R A), packed by
     /// fbpack as display_fbink does, beside eink; empty otherwise. Its tint table, made for a colour.
     rgb: Vec<u8>,
-    rgb_tint: Option<(i32, Box<FbTintLut>)>,
+    rgb_tint: Option<Vec<FbTintLut>>,
     stats: [i32; 4],
     ink_frames: i32,
     area: [i64; 4],
@@ -1035,16 +1035,10 @@ pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
         }
         if !st.rgb.is_empty() {
             // As display_fbink's copy_row does on a 32 bpp panel (its default byte order, no rotation).
-            let col = export_highlighter_color();
-            let lut = match (col.rgb(), screen.tint.is_empty()) {
-                (Some(rgb), false) => {
-                    if st.rgb_tint.as_ref().is_none_or(|t| t.0 != col as i32) {
-                        st.rgb_tint = Some((col as i32, fbpack_tint_lut(rgb, [2, 1, 0])));
-                    }
-                    st.rgb_tint.as_ref().map(|t| &*t.1)
-                }
-                _ => None,
-            };
+            if st.rgb_tint.is_none() {
+                st.rgb_tint = Some(fbpack_tint_luts([2, 1, 0]));
+            }
+            let lut = (!screen.tint.is_empty()).then(|| &st.rgb_tint.as_ref().unwrap()[..]);
             for y in r.y..r.y + r.h {
                 let at = y as usize * screen.stride as usize + r.x as usize;
                 fbpack_row_cached(

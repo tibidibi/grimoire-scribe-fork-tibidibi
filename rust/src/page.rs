@@ -70,6 +70,7 @@ pub fn stroke_brush_begin(b: &mut BrushState, s: &Stroke, dpi: f32, paper: Optio
     if brush_tip_known(t, stroke_tip(s)) {
         b.tip = stroke_tip(s);
     }
+    b.hl_color = if erase { 0 } else { stroke_highlighter_color(s) as u8 };
     if erase {
         brush_set_erase(b, paper, x0, y0, stride);
     }

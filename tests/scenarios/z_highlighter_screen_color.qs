@@ -10,9 +10,10 @@
 # rust-only
 wait 300
 expect settings.highlighter_color is yellow
-tap 965 95
-wait 100
-tap 510 460
+tap library add
+tap library add.new-notebook
+wait 200
+tap library paper.1
 tap 1564 2254
 wait 400
 expect screen is editor

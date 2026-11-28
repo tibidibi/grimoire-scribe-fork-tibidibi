@@ -1535,6 +1535,88 @@ fn app_flush_gives_the_toast_alone_to_its_layer() {
     canvas_free(&mut a.screen);
 }
 
+// Highlighter colours (the screen's Canvas::tint, tagged while Live view is on): a tile with a coloured
+// highlight comes as RGB, each pixel in its stroke's colour, a tile without as gray, as before; a colour
+// that changes under the same gray comes again.
+fn a_highlight_comes_in_its_colour() {
+    let (w, h) = (300, 200);
+    let mut c = Canvas::default();
+    check!(canvas_init(&mut c, w, h) == 0 && canvas_tint_alloc(&mut c));
+    let paint = |c: &mut Canvas, r: Rect, col: u16| {
+        for y in r.y..r.y + r.h {
+            for x in r.x..r.x + r.w {
+                let i = (y * c.stride + x) as usize;
+                c.px[i] = 150;
+                c.tint[i] = if col == 0 { 0 } else { col << 8 | 150 };
+            }
+        }
+    };
+    paint(&mut c, Rect { x: 10, y: 10, w: 20, h: 20 }, 0); // gray ink, no colour
+    paint(&mut c, Rect { x: 70, y: 70, w: 20, h: 20 }, HighlighterColor::Blue as u16);
+    paint(&mut c, Rect { x: 200, y: 100, w: 20, h: 20 }, HighlighterColor::Yellow as u16);
+    check!(live_start(w, h) == 0 && live_on());
+    live_push(&c, Rect { x: 0, y: 0, w, h });
+    let sv = socket_pair();
+    check!(live_take_viewer(sv[0]));
+    close(sv[0]);
+    check!(skip_head(sv[1]));
+    let luts = fbpack_tint_luts([0, 1, 2]);
+    // (x, y) of each tile that came, with its channels and its pixel at the point asked
+    let batch = |fd: i32| {
+        let mut got: Vec<(i32, i32, i32, i32, i32, Vec<u8>)> = Vec::new();
+        while let Some((type_, body)) = read_frame(fd) {
+            if type_ == LIVE_TILE_FRAME as u8 {
+                let (x, y, tw, th) = (u16(&body) as i32, u16(&body[2..]) as i32, u16(&body[4..]) as i32, u16(&body[6..]) as i32);
+                let (px, _, _, ch) = decode_png_as(&body[8..], 3).unwrap();
+                got.push((x, y, tw, th, ch, px));
+            } else if type_ == LIVE_BATCH as u8 && !got.is_empty() {
+                break;
+            }
+        }
+        got
+    };
+    let at = |got: &[(i32, i32, i32, i32, i32, Vec<u8>)], px: i32, py: i32| {
+        got.iter().find(|t| px >= t.0 && px < t.0 + t.2 && py >= t.1 && py < t.1 + t.3).map(|t| {
+            let i = (((py - t.1) * t.2 + px - t.0) * 3) as usize;
+            (t.4, [t.5[i], t.5[i + 1], t.5[i + 2]])
+        })
+    };
+    let first = batch(sv[1]);
+    check!(at(&first, 20, 20) == Some((1, [150; 3])));
+    check!(at(&first, 80, 80) == Some((3, luts[HighlighterColor::Blue as usize][150])));
+    check!(at(&first, 210, 110) == Some((3, luts[HighlighterColor::Yellow as usize][150])));
+    check!(at(&first, 75, 95) == Some((3, [255; 3]))); // white beside it, in its RGB tile
+    // The blue one recoloured yellow, the same gray: its tile comes again, alone.
+    paint(&mut c, Rect { x: 70, y: 70, w: 20, h: 20 }, HighlighterColor::Yellow as u16);
+    live_push(&c, Rect { x: 70, y: 70, w: 20, h: 20 });
+    let again = batch(sv[1]);
+    check!(again.len() == 1 && at(&again, 80, 80) == Some((3, luts[HighlighterColor::Yellow as usize][150])));
+    live_stop();
+    while read_frame(sv[1]).is_some() {}
+    close(sv[1]);
+    canvas_free(&mut c);
+}
+
+// Each pixel's colour in an RGB part, a part with no colour none (it goes gray).
+fn a_part_is_rgb_only_with_a_colour() {
+    let luts = fbpack_tint_luts([0, 1, 2]);
+    let tile = [200u8, 110, 30, 255, 9, 9];
+    check!(live_part_rgb(&tile, &[0; 6], 3, 3, 2, &luts).is_none());
+    let col = [0u8, 2, 6, 0, 0, 0];
+    let rgb = live_part_rgb(&tile, &col, 3, 2, 2, &luts).unwrap(); // the first two of each row
+    check!(rgb == [[200u8; 3], luts[2][110], [255; 3], [9; 3]].concat());
+    // The colours count in what changed, as the pixels do.
+    let w = 64;
+    let r = Rect { x: 0, y: 0, w: 64, h: 1 };
+    let (sent, snap) = (vec![100u8; 64], vec![100u8; 64]);
+    let mut out = [RECT_EMPTY; 2];
+    let (sent_col, mut snap_col) = (vec![0u8; 64], vec![0u8; 64]);
+    check!(live_changed_parts(&sent, w, &snap, Some((&sent_col, &snap_col)), r, &mut out) == 0);
+    snap_col[5] = 3;
+    check!(live_changed_parts(&sent, w, &snap, Some((&sent_col, &snap_col)), r, &mut out) == 1);
+    check!(live_changed_parts(&sent, w, &snap, None, r, &mut out) == 0);
+}
+
 // The parts of a run that changed: whole tiles, each stretch of them one part, the screen's edge
 // cut as the run is.
 fn a_run_splits_into_the_tiles_that_changed() {
@@ -1543,16 +1625,16 @@ fn a_run_splits_into_the_tiles_that_changed() {
     let r = Rect { x: 0, y: 64, w: 300, h: 64 }; // a whole row: four tiles of 64 and one of 44
     let mut snap = vec![255u8; (r.w * r.h) as usize];
     let mut out = [RECT_EMPTY; 8];
-    check!(live_changed_parts(&sent, w, &snap, r, &mut out) == 0);
+    check!(live_changed_parts(&sent, w, &snap, None, r, &mut out) == 0);
     snap[10 * 300 + 70] = 0; // tile 1
     snap[63 * 300 + 299] = 0; // tile 4, the narrow one, its last pixel
-    let n = live_changed_parts(&sent, w, &snap, r, &mut out);
+    let n = live_changed_parts(&sent, w, &snap, None, r, &mut out);
     check!(n == 2 && out[0] == Rect { x: 64, y: 64, w: 64, h: 64 } && out[1] == Rect { x: 256, y: 64, w: 44, h: 64 });
     snap[0] = 0; // tile 0 joins tile 1
-    let n = live_changed_parts(&sent, w, &snap, r, &mut out);
+    let n = live_changed_parts(&sent, w, &snap, None, r, &mut out);
     check!(n == 2 && out[0] == Rect { x: 0, y: 64, w: 128, h: 64 } && out[1].x == 256);
     // No room for a second part: the first reaches over the rest that changed.
-    let n = live_changed_parts(&sent, w, &snap, r, &mut out[..1]);
+    let n = live_changed_parts(&sent, w, &snap, None, r, &mut out[..1]);
     check!(n == 1 && out[0] == Rect { x: 0, y: 64, w: 300, h: 64 });
     // A run that starts inside the row compares the screen where it is.
     let r = Rect { x: 128, y: 0, w: 128, h: 64 };
@@ -1560,9 +1642,9 @@ fn a_run_splits_into_the_tiles_that_changed() {
     let mut snap = vec![255u8; (r.w * r.h) as usize];
     sent[5 * 300 + 200] = 9;
     snap[5 * 128 + 72] = 9; // the same pixel, as sent
-    check!(live_changed_parts(&sent, w, &snap, r, &mut out) == 0);
+    check!(live_changed_parts(&sent, w, &snap, None, r, &mut out) == 0);
     snap[5 * 128 + 72] = 10;
-    let n = live_changed_parts(&sent, w, &snap, r, &mut out);
+    let n = live_changed_parts(&sent, w, &snap, None, r, &mut out);
     check!(n == 1 && out[0] == Rect { x: 192, y: 0, w: 64, h: 64 });
 }
 
@@ -1745,6 +1827,8 @@ fn test_live() {
     run!(frame_headers_are_little_endian);
     run!(a_reconnect_reclaims_an_ended_viewer_without_a_poll_tick);
     run!(a_viewer_sends_the_screen_then_what_changed);
+    run!(a_highlight_comes_in_its_colour);
+    run!(a_part_is_rgb_only_with_a_colour);
     run!(nothing_is_sent_while_the_pairing_card_is_up);
     run!(the_browser_is_told_when_the_colors_invert);
     run!(the_browser_is_told_the_front_light_warmth);

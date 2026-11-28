@@ -445,22 +445,30 @@ fn tint_colours_32bpp_only() {
     let rgb = fbpack_tint_lut(yellow, [0, 1, 2]);
     check!(rgb[110] == yellow);
 
+    let luts = fbpack_tint_luts([2, 1, 0]);
+    check!(luts[1] == *lut && luts.len() == 7);
+    let y = |g: u16| 1 << 8 | g; // tagged yellow (HighlighterColor 1) with gray g
     let src = [110u8, 110, 200, 30, 255];
-    let tint = [110u8, 0, 180, 30, 255]; // tinted, untinted, stale (drawn over), tinted, tinted
-    let pack = |bpp: i32, invert: bool, fast: bool, t: Option<(&[u8], &FbTintLut)>| {
+    let tint = [y(110), 0, y(180), y(30), y(255)]; // tinted, untinted, stale (drawn over), tinted, tinted
+    let pack = |bpp: i32, invert: bool, fast: bool, t: Option<(&[u16], &[FbTintLut])>| {
         let mut dst = vec![7u8; 5 * 4];
         fbpack_row_cached(&mut dst, 0, (bpp / 8) as isize, None, None, 0, 1, &src, 5, 0, 0, bpp, invert, fast, false, t);
         dst
     };
-    let got = pack(32, false, false, Some((&tint, &lut)));
+    let got = pack(32, false, false, Some((&tint, &luts)));
     let want: Vec<u8> = [lut[110], [110; 3], [200; 3], lut[30], [255; 3]].iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect();
     check!(got == want);
-    let inv = pack(32, true, false, Some((&tint, &lut)));
+    let inv = pack(32, true, false, Some((&tint, &luts)));
     check!(inv[..4] == [255, 27, 0, 255]);
     check!(inv[4..8] == [145, 145, 145, 255]);
     // Without a tint, and on gray panels, byte for byte as before.
-    check!(pack(32, false, false, None) == pack(32, false, false, Some((&[0; 5], &lut))));
-    check!(pack(8, false, false, Some((&tint, &lut))) == pack(8, false, false, None));
-    check!(pack(8, true, true, Some((&tint, &lut))) == pack(8, true, true, None));
-    check!(pack(32, false, true, Some((&tint, &lut))) == pack(32, false, true, None));
+    check!(pack(32, false, false, None) == pack(32, false, false, Some((&[0; 5], &luts))));
+    check!(pack(8, false, false, Some((&tint, &luts))) == pack(8, false, false, None));
+    check!(pack(8, true, true, Some((&tint, &luts))) == pack(8, true, true, None));
+    check!(pack(32, false, true, Some((&tint, &luts))) == pack(32, false, true, None));
+    // Each pixel in its own stroke's colour; a gray stroke's tag (colour 0) and an unknown colour stay gray.
+    let mixed = [3 << 8 | 110, 6 << 8 | 110, 110, 9 << 8 | 30, y(255)];
+    let got = pack(32, false, false, Some((&mixed, &luts)));
+    let want: Vec<u8> = [luts[3][110], luts[6][110], [110; 3], [30; 3], luts[1][255]].iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect();
+    check!(got == want);
 }

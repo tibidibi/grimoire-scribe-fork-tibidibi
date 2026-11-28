@@ -1824,6 +1824,9 @@ pub fn live_view_open(a: &mut App) {
         light_get(&mut intensity, &mut warmth); // (once: then light_warmth has it, as the Display sheet sets it)
         live_set_warmth(warmth);
         G_LIVE_APP.store(true, Ordering::Relaxed);
+        // (the highlighters' colours, for the browser: tagged from now on, and the page in front drawn again)
+        crate::canvas::CANVAS_TINT_LIVE.store(true, Ordering::Relaxed);
+        crate::editor::editor_tint_changed(a);
         live_hover_sync(a);
         a.live_processed = 0;
         a.live_processed_ms = 0;
@@ -1846,6 +1849,9 @@ pub fn live_view_stop(a: &mut App, say: bool) {
     input_hover_hook(None);
     input_sample_hook(None, None);
     G_LIVE_APP.store(false, Ordering::Relaxed);
+    // shortcut: the tags already made stay until their canvases go (a gray panel never shows them); free them if
+    // memory gets short.
+    crate::canvas::CANVAS_TINT_LIVE.store(false, Ordering::Relaxed);
     live_hover_sync(a);
     live_stop();
     pair_forget(PAIR_LIVE); // the browsers that paired must pair again next time
@@ -3230,6 +3236,11 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         });
     } else if key == "live.on" {
         csnprintf!(out, cap, "%d", if live_on() { 1 } else { 0 });
+    } else if let Some(rest) = key.strip_prefix("live.colored.") {
+        // pixels of that rect of the Live view frame in a highlighter's colour, -1 while it is off
+        let v: Vec<i32> = rest.split('.').filter_map(|n| n.parse().ok()).collect();
+        let n = if v.len() == 4 { live_colored(Rect { x: v[0], y: v[1], w: v[2], h: v[3] }) } else { -1 };
+        csnprintf!(out, cap, "%d", n);
     } else if key == "live.viewers" {
         csnprintf!(out, cap, "%d", live_viewers());
     } else if key == "live.pairing" {

@@ -2431,20 +2431,25 @@
         }
         const img = rawCtx.getImageData(x, y, w, h), p = img.data;
         for (let i = 0; i < p.length; i += 4) {
-            const dark = 255 - p[i], lit = (inv ? dark : p[i]) / 255;
+            // (a highlighter's colour comes in its tiles: each channel of it as the gray's one)
+            const c0 = p[i], c1 = p[i + 1], c2 = p[i + 2], dark = 255 - Math.min(c0, c1, c2);
             if (clear) {
                 if (inv) {
                     p[i] = r;
                     p[i + 1] = g;
                     p[i + 2] = b;
-                } else {
+                } else if (c0 === c1 && c1 === c2) {
                     p[i] = p[i + 1] = p[i + 2] = 0;
+                } else {  // the colour over clear paper: what over white shows it, at the darkest channel's alpha
+                    p[i] = 255 - (255 - c0) * 255 / dark;
+                    p[i + 1] = 255 - (255 - c1) * 255 / dark;
+                    p[i + 2] = 255 - (255 - c2) * 255 / dark;
                 }
                 p[i + 3] = dark;
             } else {
-                p[i] = r * lit;
-                p[i + 1] = g * lit;
-                p[i + 2] = b * lit;
+                p[i] = r * (inv ? 255 - c0 : c0) / 255;
+                p[i + 1] = g * (inv ? 255 - c1 : c1) / 255;
+                p[i + 2] = b * (inv ? 255 - c2 : c2) / 255;
             }
         }
         shownCtx.putImageData(img, x, y);
