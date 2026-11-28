@@ -285,8 +285,14 @@ fn colorful_highlighter_pdf_and_png_export_and_cache() {
 #[test]
 fn each_highlight_tags_its_own_colour() {
     let mut pg = page_new(400, 300, PAPER_BLANK);
-    for (y, c) in [(50.0, HighlighterColor::Blue), (150.0, HighlighterColor::Yellow), (250.0, HighlighterColor::Gray)] {
-        let mut s = hl_line(40.0, y, 360.0, y, 0.5, 90 + y as u32, TIP_HIGHLIGHTER_VERTICAL);
+    // (the felt marker, the tip new strokes get, draws by a loop of its own: it tags too)
+    for (y, c, tip) in [
+        (50.0, HighlighterColor::Blue, TIP_HIGHLIGHTER_VERTICAL),
+        (100.0, HighlighterColor::Green, TIP_HIGHLIGHTER_MARKER),
+        (150.0, HighlighterColor::Yellow, TIP_HIGHLIGHTER_VERTICAL),
+        (250.0, HighlighterColor::Gray, TIP_HIGHLIGHTER_VERTICAL),
+    ] {
+        let mut s = hl_line(40.0, y, 360.0, y, 0.5, 90 + y as u32, tip);
         s.ext[0] = c as u8;
         page_add(&mut pg, s);
     }
@@ -300,7 +306,7 @@ fn each_highlight_tags_its_own_colour() {
     page_render(&mut c, &pg, full, DPI);
     grimoire::canvas::CANVAS_TINT_LIVE.store(false, std::sync::atomic::Ordering::Relaxed);
     let at = |y: i32| canvas_tint_color(&c, (y * c.stride + 200) as usize);
-    assert_eq!((at(50), at(150), at(250), at(100)), (HighlighterColor::Blue as u8, HighlighterColor::Yellow as u8, 0, 0));
+    assert_eq!((at(50), at(100), at(150), at(250), at(200)), (HighlighterColor::Blue as u8, HighlighterColor::Green as u8, HighlighterColor::Yellow as u8, 0, 0));
     canvas_free(&mut c);
     page_free(pg);
 }

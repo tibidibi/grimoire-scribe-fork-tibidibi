@@ -1208,6 +1208,8 @@ fn stamp_marker<const ERASE: bool>(
     // The travel that leaves a pixel uncovered before it counts as a new pass: a quarter of the
     // dab's half-height, so the pen's jitter blends in and a turn back over a word darkens it.
     let gap = r_out * MARKER_GAP;
+    // (its colour's tag, as put_px gives any other dab's: Canvas::tint)
+    let tint = if !ERASE && b.hl_color != 0 && crate::canvas::canvas_tint_on() && canvas_tint_alloc(c) { (b.hl_color as u16) << 8 } else { 0 };
     let cov = b.stroke_cov.get_or_insert_with(|| Box::new(StrokeCov::default()));
     cov.ensure(c.w, c.h);
     let inv_broad = 1.0 / BROAD_RATIO;
@@ -1272,6 +1274,9 @@ fn stamp_marker<const ERASE: bool>(
                     if bg > ink {
                         let v = (fmla(-((bg - ink) as f32), TOOTH_LEVEL[a_u8 as usize], bg as f32) + 0.5) as i32;
                         c.px[at] = if v < bg as i32 { v as u8 } else { bg };
+                    }
+                    if tint != 0 && c.px[at] != bg {
+                        c.tint[at] = tint | c.px[at] as u16;
                     }
                 } else {
                     let was = c.px[at];
