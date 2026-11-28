@@ -3,7 +3,7 @@
 # rust-only
 # The highlighter's quick-size card has a second row of shades (Light, Medium, Dark): Medium is the default, a
 # pick sets the pen's opacity and the card stays up; a stroke keeps the shade it was drawn with when the pen's
-# shade changes after it.
+# shade changes after it. Under the shades, its colours: a pick is the setting Pen feel's Color row has.
 wait 3600
 tap library add
 tap library add.new-notebook
@@ -21,6 +21,14 @@ expect editor.quicksize.mode is 1
 tap panel quicksize.dark
 wait 200
 expect settings.highlighter.opacity_max is 1.0000
+expect editor.quicksize is highlighter
+expect editor.quicksize.mode is 2
+# Its colours under the shades, as Pen feel's highlighter tab has them: a pick is saved and the card stays up
+expect editor.quicksize.color is gray
+tap panel quicksize.blue
+wait 200
+expect settings.highlighter_color is blue
+expect editor.quicksize.color is blue
 expect editor.quicksize is highlighter
 expect editor.quicksize.mode is 2
 shot 01-shades

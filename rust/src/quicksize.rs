@@ -14,13 +14,15 @@
 //! Layout (logical px at 300 dpi, scaled with ui_px): 24 px padding; a 64 px header (the tool's name at the
 //! left, its width now at the right); 12 px; the chip row, 170 px tall: five size chips, 160 x 170 each (a white
 //! well 136 x 100 with the sample, the width under it), 16 px apart. The eraser's second row is 110 px tall,
-//! 12 px under the chips. 912 x 294 px (the eraser's 416 tall).
+//! 12 px under the chips; the highlighter's has its Light / Medium / Dark there, then its colours in two strips 90 px
+//! tall, 12 px apart (four, then three). 912 x 294 px (the eraser's 416 tall, the highlighter's 620).
 
 use crate::prelude::*;
 
 // Hit ids.
 const QS_CHIP: i32 = 1;
 const QS_MODE: i32 = 3;
+const QS_COLOR: i32 = 4;
 
 /// The chips of a card.
 pub const QS_CHIPS: usize = 5;
@@ -134,12 +136,18 @@ fn modes_of(t: ToolKind) -> usize {
     }
 }
 
-/// The card's size for tool `t`: 912 x 294, the eraser's and the highlighter's 416 tall.
+/// The highlighter's colours on its card, under its shades: two strips, the first four, then the other three.
+const COLOR_ROWS: [std::ops::Range<usize>; 2] = [0..4, 4..HighlighterColor::COUNT];
+
+/// The card's size for tool `t`: 912 x 294, the eraser's 416 tall, the highlighter's 620 (its colours too).
 pub fn quicksize_size(t: ToolKind) -> (i32, i32) {
     let w = u(24.0) + QS_CHIPS as i32 * u(160.0) + (QS_CHIPS as i32 - 1) * u(16.0) + u(24.0);
     let mut h = u(24.0) + u(64.0) + u(12.0) + u(170.0) + u(24.0);
     if modes_of(t) > 0 {
         h += u(12.0) + u(110.0);
+    }
+    if t == TOOL_HIGHLIGHTER {
+        h += COLOR_ROWS.len() as i32 * (u(12.0) + u(90.0));
     }
     (w, h)
 }
@@ -161,6 +169,10 @@ pub struct QsLayout {
     pub chips: [Rect; QS_CHIPS],
     /// the eraser's Whole strokes and Precise, the highlighter's Light, Medium and Dark (empty otherwise)
     pub modes: [Rect; 3],
+    /// the highlighter's two colour strips (COLOR_ROWS), and each colour's segment by HighlighterColor's index (empty
+    /// for another tool)
+    pub color_rows: [Rect; 2],
+    pub colors: [Rect; HighlighterColor::COUNT],
 }
 
 pub fn quicksize_layout(t: ToolKind, card: Rect) -> QsLayout {
@@ -181,7 +193,23 @@ pub fn quicksize_layout(t: ToolKind, card: Rect) -> QsLayout {
             *m = Rect { x: x + i as i32 * (w + u(16.0)), y: my, w, h: u(110.0) };
         }
     }
-    QsLayout { header, chips, modes }
+    let mut color_rows = [RECT_EMPTY; 2];
+    let mut colors = [RECT_EMPTY; HighlighterColor::COUNT];
+    if t == TOOL_HIGHLIGHTER {
+        let mut ry = modes[0].y + modes[0].h;
+        for (row, range) in color_rows.iter_mut().zip(COLOR_ROWS) {
+            ry += u(12.0);
+            *row = Rect { x, y: ry, w: card.w - 2 * u(24.0), h: u(90.0) };
+            ry += u(90.0);
+            // (settings_strip's segments: equal, the last one taking what is left)
+            let (n, w0) = (range.len() as i32, row.w / range.len() as i32);
+            for (k, i) in range.enumerate() {
+                let sx = row.x + k as i32 * w0;
+                colors[i] = Rect { x: sx, y: row.y, w: if k as i32 == n - 1 { row.x + row.w - sx } else { w0 }, h: row.h };
+            }
+        }
+    }
+    QsLayout { header, chips, modes, color_rows, colors }
 }
 
 /// The card's state while it is up (memory only).
@@ -216,6 +244,8 @@ pub enum QsResult {
     Mode(i32),
     /// the highlighter's Light (0), Medium (1) or Dark (2) picked
     Shade(usize),
+    /// the highlighter's colour picked, by HighlighterColor's index
+    Color(i32),
     /// a control was pressed or let go without a pick: its rect (`dirty`) is to be refreshed
     Changed,
 }
@@ -357,6 +387,20 @@ pub fn quicksize_draw(q: &mut QuickSize, a: &mut App) -> Rect {
             ui_button(&mut a.screen, r, IconKind::None, c_("highlighter", SHADES[i]), if shade == Some(i) { ButtonStyle::Selected } else { ButtonStyle::Plain });
             hits_add(&mut q.hits, r, QS_MODE, i as i32);
         }
+        // Its colour, as Pen feel's highlighter tab has it: the one in use a gray box under black letters.
+        let cur = a.settings.highlighter_color;
+        for (row, range) in q.lay.color_rows.iter().zip(COLOR_ROWS) {
+            crate::library::settings_strip(&mut a.screen, *row, range.len() as i32, -1);
+        }
+        for (i, r) in q.lay.colors.iter().enumerate() {
+            let inner = rect_inflate(*r, -u(8.0));
+            if i as i32 == cur {
+                canvas_round_rect(&mut a.screen, inner, u(10.0), 190, true, 0);
+            }
+            let name = c_("highlighter color", crate::pensettings::HL_COLOR_NAMES[i]);
+            ui_text(&mut a.screen, FontFace::Caps, ui_small_size(), ui_small_size() * 0.7, inner, name, 1, true, 0);
+            hits_add(&mut q.hits, *r, QS_COLOR, i as i32);
+        }
     }
     card
 }
@@ -429,13 +473,14 @@ pub fn quicksize_pointer(q: &mut QuickSize, a: &mut App, ph: i32, ev: &InEvent, 
         QS_CHIP if (0..QS_CHIPS as i32).contains(&h.arg) => QsResult::Chip(h.arg as usize),
         QS_MODE if q.tool == TOOL_HIGHLIGHTER => QsResult::Shade(h.arg.max(0) as usize),
         QS_MODE => QsResult::Mode(h.arg),
+        QS_COLOR => QsResult::Color(h.arg),
         _ => QsResult::None,
     }
 }
 
 /// The centre of the card's control `name` for the runner's `tap panel`: `quicksize.0` to `quicksize.4`,
 /// the eraser's `quicksize.whole` and `quicksize.precise`, the highlighter's `quicksize.light`, `quicksize.medium`
-/// and `quicksize.dark`. None for another name or
+/// and `quicksize.dark`, and its colours by their settings.ini names (`quicksize.yellow`). None for another name or
 /// a card that is not up.
 pub fn quicksize_control_point(q: &QuickSize, name: &str) -> Option<(f32, f32)> {
     if !q.open {
@@ -447,6 +492,7 @@ pub fn quicksize_control_point(q: &QuickSize, name: &str) -> Option<(f32, f32)> 
         "light" if q.tool == TOOL_HIGHLIGHTER => q.lay.modes[0],
         "medium" if q.tool == TOOL_HIGHLIGHTER => q.lay.modes[1],
         "dark" if q.tool == TOOL_HIGHLIGHTER => q.lay.modes[2],
+        n if q.tool == TOOL_HIGHLIGHTER && HighlighterColor::NAMES.contains(&n) => q.lay.colors[HighlighterColor::NAMES.iter().position(|&c| c == n)?],
         n => *q.lay.chips.get(n.parse::<usize>().ok()?)?,
     };
     Some(((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32))
@@ -454,7 +500,8 @@ pub fn quicksize_control_point(q: &QuickSize, name: &str) -> Option<(f32, f32)> 
 
 /// The runner's keys for the card, without "editor.quicksize.": "current" (the chip matching the tool's
 /// max width, 0 to 4, or -1), "chip.N" (its label), "rect" (`x y w h`, empty closed), "white" (1 while its
-/// samples are white on black) and "mode" (the eraser's, 0 or 1; the highlighter's shade, 0 to 2, -1 between). false for another key.
+/// samples are white on black), "mode" (the eraser's, 0 or 1; the highlighter's shade, 0 to 2, -1 between) and "color"
+/// (the highlighter's, its settings.ini name; empty for another card). false for another key.
 pub fn quicksize_probe(q: &QuickSize, st: &Settings, key: &str, out: &mut String, cap: usize) -> bool {
     let t = q.tool;
     if key == "current" {
@@ -479,6 +526,9 @@ pub fn quicksize_probe(q: &QuickSize, st: &Settings, key: &str, out: &mut String
             _ => -1,
         };
         csnprintf!(out, cap, "%d", m);
+    } else if key == "color" {
+        let c = (q.open && t == TOOL_HIGHLIGHTER).then(|| HighlighterColor::from_index(st.highlighter_color).name());
+        csnprintf!(out, cap, "%s", c.unwrap_or(""));
     } else {
         return false;
     }
@@ -732,6 +782,14 @@ mod tests {
                 assert!(l.modes[..n].iter().all(|m| rect_contains_rect(card, *m) && m.y >= l.chips[0].y + 170 + 12));
                 assert!(l.modes[..n].windows(2).all(|m| !rect_overlaps(m[0], m[1])));
                 assert!(l.modes[n..].iter().all(|m| *m == RECT_EMPTY));
+                if t == TOOL_HIGHLIGHTER {
+                    // the colours under the shades, inside the card, none on another
+                    assert!(l.colors.iter().all(|c| rect_contains_rect(card, *c) && c.y >= l.modes[0].y + 110 + 12 && c.w >= 200));
+                    assert!(l.colors.iter().enumerate().all(|(i, c)| l.colors[i + 1..].iter().all(|d| !rect_overlaps(*c, *d))));
+                    assert_eq!(l.color_rows[1].y + l.color_rows[1].h + 24, card.y + card.h);
+                } else {
+                    assert!(l.colors.iter().chain(&l.color_rows).all(|c| *c == RECT_EMPTY));
+                }
             }
         }
     }
@@ -751,9 +809,14 @@ mod tests {
         assert_eq!(quicksize_control_point(&q, "nope"), None);
         assert_eq!(quicksize_control_point(&q, "dark"), None);
         quicksize_open(&mut q, TOOL_HIGHLIGHTER, Rect { x: 1700, y: 600, w: 112, h: 112 }, UP, Rect { x: 1690, y: 220, w: 128, h: 1520 }, &[CORNER], 1.0);
-        for n in ["light", "medium", "dark"] {
+        for n in ["light", "medium", "dark"].iter().chain(&HighlighterColor::NAMES) {
             assert!(quicksize_control_point(&q, n).is_some(), "{n}");
         }
+        let mut st = Settings::default();
+        st.highlighter_color = 3;
+        let mut out = String::new();
+        assert!(quicksize_probe(&q, &st, "color", &mut out, 64));
+        assert_eq!(out, "blue");
         assert_eq!(quicksize_control_point(&q, "whole"), None);
         quicksize_open(&mut q, TOOL_PENCIL, Rect { x: 1700, y: 600, w: 112, h: 112 }, UP, Rect { x: 1690, y: 220, w: 128, h: 1520 }, &[CORNER], 1.0);
         assert_eq!(quicksize_control_point(&q, "whole"), None);

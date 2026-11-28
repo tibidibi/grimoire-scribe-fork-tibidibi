@@ -6424,6 +6424,12 @@ fn qs_result(a: &mut App, r: QsResult, d: Rect) {
             compose(a, r);
             app_invalidate(a, r, RefreshMode::Ui);
         }
+        QsResult::Color(i) => {
+            crate::pensettings::pick_hl_color(a, i); // (saved at once, as Pen feel's strip does)
+            let r = ed(a).qs.rect;
+            compose(a, r);
+            app_invalidate(a, r, RefreshMode::Ui);
+        }
         QsResult::Mode(m) => {
             a.settings.eraser_mode = m;
             let s = ed(a);
