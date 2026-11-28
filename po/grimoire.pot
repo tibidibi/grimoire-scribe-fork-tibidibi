@@ -6636,3 +6636,64 @@ msgstr ""
 msgctxt "studio"
 msgid "Copied"
 msgstr ""
+
+#. TRANSLATORS: Pen feel's highlighter tab: its Color row's seven choices, in one strip (about 180 px
+#. each at 34 px in bold).
+#: rust/src/pensettings.rs
+msgctxt "highlighter color"
+msgid "Gray"
+msgstr ""
+
+#: rust/src/pensettings.rs
+msgctxt "highlighter color"
+msgid "Yellow"
+msgstr ""
+
+#: rust/src/pensettings.rs
+msgctxt "highlighter color"
+msgid "Green"
+msgstr ""
+
+#: rust/src/pensettings.rs
+msgctxt "highlighter color"
+msgid "Blue"
+msgstr ""
+
+#: rust/src/pensettings.rs
+msgctxt "highlighter color"
+msgid "Pink"
+msgstr ""
+
+#: rust/src/pensettings.rs
+msgctxt "highlighter color"
+msgid "Orange"
+msgstr ""
+
+#: rust/src/pensettings.rs
+msgctxt "highlighter color"
+msgid "Purple"
+msgstr ""
+
+#. TRANSLATORS: Pen feel's highlighter tab: the name left of its colour strip (about 350 px at 44 px). The
+#. highlighter's colour on a colour Kindle's screen and in exported PDFs, PNGs and ZIPs (gray on a gray Kindle).
+#: rust/src/pensettings.rs
+msgid "Color:"
+msgstr ""
+
+#. TRANSLATORS: the highlighter's sizes card, its second row: the lightest of its three grays.
+#: rust/src/quicksize.rs
+msgctxt "highlighter"
+msgid "Light"
+msgstr ""
+
+#. TRANSLATORS: the highlighter's sizes card, its second row: the middle one of its three grays.
+#: rust/src/quicksize.rs
+msgctxt "highlighter"
+msgid "Medium"
+msgstr ""
+
+#. TRANSLATORS: the highlighter's sizes card, its second row: the darkest of its three grays.
+#: rust/src/quicksize.rs
+msgctxt "highlighter"
+msgid "Dark"
+msgstr ""
