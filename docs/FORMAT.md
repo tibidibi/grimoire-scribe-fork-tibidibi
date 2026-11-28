@@ -303,7 +303,7 @@ zip, a `grimoire-pull` copy or an older version.
   save of the page writes them, and the page looks exactly as it did.
 - A page holding data this version reads past is left as it is: one that opens read-only (What a
   reader does with a page, below), or one with ext bytes on any stroke (other than a tip variant it
-  knows, Tip variants below), an erase stroke whose texture byte is neither 0 nor a drawing tool
+  knows, Tip variants below, and from 2.2.0 a highlighter colour it has), an erase stroke whose texture byte is neither 0 nor a drawing tool
   + 1, a chunk of any kind after the strokes, or a paper it does not know. The version that wrote
   that data may draw the page otherwise (a colour, a layer, a texture that covers less than the
   round tip), so how 1.1 draws the page cannot tell what may be left out of it. A version that
@@ -398,11 +398,12 @@ plus 1 (0 = a round tip), and a version that draws erase strokes hashes only the
 **ext[3]** (the three spare bytes of the stroke record). 1.0.0-beta writes 0 0 0 on a re-save, and
 from 1.0.0-beta.2 on a version reads, keeps and writes them back. Since 2.0.0-beta.5 a version
 reads ext[2]'s low 4 bits, the tip variant. Since 2.0.0-beta.2 a version reads ext[1] on erase strokes
-(the layer, below and Scoped erase strokes); nothing else in them is interpreted yet.
+(the layer, below and Scoped erase strokes). Since 2.2.0 a version reads ext[0] on highlighter strokes, the
+colour it was drawn in (below); nothing else in them is interpreted yet.
 
 | byte | meaning | 0 means |
 |---|---|---|
-| ext[0] | colour: an index into one append-only palette (never reordered) | the tool's own gray |
+| ext[0] | colour: an index into one append-only palette (never reordered): 1 yellow, 2 green, 3 blue, 4 pink, 5 orange, 6 purple (2.2.0, written on highlighter strokes: the colour picked when it was drawn; a coloured export draws it in that colour, a gray screen in its gray). An index a version does not have is drawn gray and kept | the tool's own gray |
 | ext[1] | layer. On an erase stroke: 0 = the page (it restores toward the paper); 1 to 255 = scoped to that layer's floor (2.0.0-beta.2, Scoped erase strokes). On ink: always 0; other values reserved | the base layer |
 | ext[2] | bits 0 to 3: the tip variant (below); bits 4 to 7: flags, every bit's meaning reserved | the tool's first tip; nothing |
 
@@ -1825,7 +1826,7 @@ owner's to copy back or delete. Older versions ignore it.
 | `home` | the home folder, where the main menu opens at each start (2.2, issue #160): `notebooks/<folder>`, a Library folder by its path (`notebooks/School/2026`), or `files/<path>`, a folder of the Kindle's storage by its path from the storage root (`files/documents/Planners`); absent, empty or `notebooks`, the Library's top (the default, not written). Read strictly: UTF-8, under 608 bytes, no control character, no absolute path, no empty, `.` or `..` part, never the storage root; a Library folder is looked up by name in the Library's list, a storage folder reached only by Files' walk (no link followed, no refused place, not the trash). A value that is not one of these, or names a folder that is gone or refused, is not used: the Library's top with the toast "Home folder not found.", and the line is taken out at once (unlike `files_sort`'s, it is not written back; a folder that could not be read for another reason keeps it). Written after `home_sort`. Since 2.2, as `files_card` |
 | `pdf_gamma` | darker lines in imported PDFs (2.2, issue #173; Settings > System's Darker lines in imported PDFs row): `1.5` (Medium) or `2.0` (Strong), the gamma a PDF queued from then on draws its gray pages at (Imports: PDFs); absent, or `1.0`, Off (the default, not written). Read exactly as written: any other value is Off and is written back as it was until the setting changes. Written after `home`. Since 2.2; older versions keep the line as one they do not know |
 | `recent_apps` | the Library's app row and the Apps page, most recently used first (2.3): `files`, `share` and `settings`, comma-separated. Opening an app from its tile or another of its entrances moves it to the front; the file is saved only when that order changes. A name this build does not have, or a repeat, is left out, and an app the line does not name follows in the default order (`files,share,settings`). Written after `pdf_gamma`. Since 2.3; older versions keep the line as one they do not know |
-| `highlighter_color` | highlighter colour on export (PDFs, PNGs and ZIPs) and on a colour Kindle's screen (Pen feel's highlighter tab, its Color row; Reset tool puts it back to `gray`): `yellow`, `green`, `blue`, `pink`, `orange` or `purple`; absent, or `gray`, grayscale (the default, not written). A gray Kindle's display is always grayscale. Read strictly by name: any other value acts as `gray` and is written back as it was until the setting changes |
+| `highlighter_color` | the highlighter's colour picked (Pen feel's highlighter tab, its Color row, and the highlighter's quick-size card; Reset tool puts it back to `gray`): each stroke drawn from then on keeps it (ext[0]), and exports (PDFs, PNGs and ZIPs) draw every stroke in its own; a colour Kindle's screen shows highlights in it. `yellow`, `green`, `blue`, `pink`, `orange` or `purple`; absent, or `gray`, grayscale (the default, not written). A gray Kindle's display is always grayscale. Read strictly by name: any other value acts as `gray` and is written back as it was until the setting changes |
 | `status_mode` | Retired status-strip preference. New saves write 1 (corner). Legacy 0 becomes the small enabled top-left corner, 2 becomes an off corner. There is no reserved strip or mode selector. `status-mode` is a compatibility alias for the corner toggle. |
 | `shortcuts_enabled` | 0 or 1: keyboard and controller shortcuts, off by default (`shortcuts.ini`, below). Since 2.0.0-beta.1; 1.1.0-beta.1 and 1.1.0-beta.2 keep the line and have no shortcuts, 1.0.0-beta drops it on its next save |
 | `controller` | 0 or 1: start the Bluetooth helper with Grimoire (Settings > Pair > Bluetooth controller, Settings > Controller before 2.0.0-beta.2; docs/SHORTCUTS.md), off by default; it only starts while shortcuts are on too. Since 2.0.0-beta.5; versions before keep the line (from 1.0.0-beta.2 on) or drop it (1.0.0-beta), and start nothing |

@@ -21,10 +21,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// 256 MB in all.
 pub const PDF_CACHE_MAX: u64 = 256 << 20;
-/// Bumped whenever a change to the PDF's own drawing (the colour, its Dark shade, the compression, the record)
+/// Bumped whenever a change to the PDF's own drawing (each stroke's colour, the Dark shade, the compression, the record)
 /// would make an old record wrong. Changes to the ink and paper renderer change its fingerprint, which is in the
 /// stamp too (page_render_fingerprint, as the kept drawings have it).
-const PDF_RENDER_VER: u32 = 3;
+const PDF_RENDER_VER: u32 = 4;
 /// A record's header, in bytes.
 const HEAD: usize = 112;
 /// The most a record's stream may be (a page is one image of at most 6000 x 6000 pixels).
@@ -201,8 +201,7 @@ impl PdfCache {
         }
         let (mut w, mut h) = (0, 0);
         store_notebook_page_size(nb, &mut w, &mut h);
-        let hl = export_highlighter_color() as u64;
-        let version = fnv(GRIMOIRE_VERSION) ^ page_render_fingerprint() ^ hl.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let version = fnv(GRIMOIRE_VERSION) ^ page_render_fingerprint();
         Some(PdfCache {
             dir: format!("{}/{}", pdf_cache_root(), nb.id.as_str()),
             write: mode == PdfCacheMode::ReadWrite,

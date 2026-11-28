@@ -379,8 +379,10 @@ fn holds_newer_data(p: &Page) -> bool {
         return true;
     }
     for s in &p.strokes {
-        // A tip variant this version knows (ext[2]'s low bits) is no newer data; any other ext bit is.
-        if s.ext[0] != 0 || s.ext[1] != 0 || (s.ext[2] & 0xF0) != 0 || !brush_tip_known(stroke_render_tool(s), stroke_tip(s)) {
+        // A tip variant this version knows (ext[2]'s low bits) is no newer data, nor a highlighter's colour this
+        // version has (ext[0]: its coverage is the gray one's); any other ext bit is.
+        let known_colour = s.tool == TOOL_HIGHLIGHTER && (s.ext[0] as usize) < HighlighterColor::COUNT;
+        if (s.ext[0] != 0 && !known_colour) || s.ext[1] != 0 || (s.ext[2] & 0xF0) != 0 || !brush_tip_known(stroke_render_tool(s), stroke_tip(s)) {
             return true;
         }
         // A texture this version has: 0 (the round tip) or a drawing tool + 1, what erase_seed

@@ -166,7 +166,9 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   are black and white and stay gray: live highlighter ink takes its colour at the grayscale settle.
   The screen guard's readback skips tagged pixels (their colour averages to another gray). The
   simulator has a color panel too (`GRIMOIRE_SIM_COLOR=1`, docs/SIM.md;
-  tests/scenarios/z_highlighter_screen_color.qs). Not yet seen on a Colorsoft: the channel order,
+  tests/scenarios/z_highlighter_screen_color.qs). The tags carry no colour of their own, so the screen shows every
+  highlight in the colour picked now, where exports draw each stroke in the one it keeps (docs/FORMAT.md, ext[0]).
+  Not yet seen on a Colorsoft: the channel order,
   how the driver maps these colours to its colour filter, and whether GL16 settles show them.
 - Toasts are never stored in `App.screen`: `app_flush` overlays one just for the refresh and puts
   the pixels under it straight back (while Live view is on it draws the toast again, with alpha, for

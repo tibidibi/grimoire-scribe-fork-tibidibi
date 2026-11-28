@@ -56,6 +56,13 @@ fn decode_png(bytes: &[u8]) -> (u32, u32, png::ColorType, Vec<u8>) {
     (info.width, info.height, info.color_type, buf)
 }
 
+// Each highlighter stroke of `p` in colour `c` (ext[0], as the editor gives a stroke the colour picked when it is drawn).
+fn recolor(p: &mut Page, c: HighlighterColor) {
+    for s in p.strokes.iter_mut().filter(|s| s.tool == TOOL_HIGHLIGHTER) {
+        s.ext[0] = c as u8;
+    }
+}
+
 #[test]
 fn colorful_highlighter_pdf_and_png_export_and_cache() {
     let root = std::env::temp_dir().join(format!("grimoire-hl-export-{}", std::process::id()));
@@ -94,8 +101,8 @@ fn colorful_highlighter_pdf_and_png_export_and_cache() {
     page_add(&mut p1, pen_line(TOOL_BALLPOINT, 40.0, 100.0, 360.0, 100.0, 0.8, 60));
     assert_eq!(store_save_page(&nb, 1, &p1), 0);
 
-    // 1. Default Gray: PDF uses DeviceGray only, PNG is Grayscale
-    export_set_highlighter_color(HighlighterColor::Gray);
+    // 1. Strokes drawn in Gray: PDF uses DeviceGray only, PNG is Grayscale, whatever colour is picked now
+    export_set_highlighter_color(HighlighterColor::Purple);
     let mut pdf_gray = Buf::default();
     assert_eq!(export_notebook_pdf(&nb, DPI, &mut pdf_gray), 0);
     let pdf_gray_str = String::from_utf8_lossy(&pdf_gray.data);
@@ -107,8 +114,9 @@ fn colorful_highlighter_pdf_and_png_export_and_cache() {
     let (_, _, ct, _) = decode_png(&png_gray.data);
     assert_eq!(ct, png::ColorType::Grayscale);
 
-    // 2. Yellow: Page 0 is DeviceRGB (and RGB PNG), Page 1 stays DeviceGray!
-    export_set_highlighter_color(HighlighterColor::Yellow);
+    // 2. Yellow strokes: Page 0 is DeviceRGB (and RGB PNG), Page 1 stays DeviceGray!
+    recolor(&mut p0, HighlighterColor::Yellow);
+    assert_eq!(store_save_page(&nb, 0, &p0), 0);
     let mut pdf_yellow = Buf::default();
     assert_eq!(export_notebook_pdf(&nb, DPI, &mut pdf_yellow), 0);
     let pdf_y_str = String::from_utf8_lossy(&pdf_yellow.data);
@@ -162,7 +170,8 @@ fn colorful_highlighter_pdf_and_png_export_and_cache() {
         (HighlighterColor::Purple, &|c| c[2] > c[1] + 50 && c[0] > c[1] + 20),
     ];
     for (col, pred) in checks {
-        export_set_highlighter_color(col);
+        recolor(&mut p0, col);
+        assert_eq!(store_save_page(&nb, 0, &p0), 0);
         let mut buf = Buf::default();
         assert_eq!(export_page_png(&nb, 0, DPI, &mut buf), 0);
         let (_, _, ct, data) = decode_png(&buf.data);
@@ -172,23 +181,25 @@ fn colorful_highlighter_pdf_and_png_export_and_cache() {
         assert!(pred(px), "color {:?} did not match expected hue: {px:?}", col);
     }
 
-    // 4. PDF mirror cache invalidation when switching highlighter colours
+    // 4. The PDF cache: the colour is the page's, so another colour picked keeps the records; a stroke recoloured
+    // (a page saved again) draws its page again
     let mirror = root.join("PDFs");
     std::fs::create_dir_all(&mirror).unwrap();
-    export_set_highlighter_color(HighlighterColor::Yellow);
+    recolor(&mut p0, HighlighterColor::Yellow);
+    assert_eq!(store_save_page(&nb, 0, &p0), 0);
     assert_eq!(export_mirror_pdf(&nb, DPI, mirror.to_str().unwrap()), 0);
     let mpath = mirror.join("HLColor.pdf");
     let bytes_yellow = std::fs::read(&mpath).unwrap();
     let r0 = pdf_pages_rendered();
-    // Same colour again: cache hit (0 pages re-rendered)
-    assert_eq!(export_mirror_pdf(&nb, DPI, mirror.to_str().unwrap()), 0);
-    assert_eq!(pdf_pages_rendered(), r0, "unchanged colour must hit PDF cache");
-    // Switch to Blue: cache miss, PDF bytes change!
     export_set_highlighter_color(HighlighterColor::Blue);
     assert_eq!(export_mirror_pdf(&nb, DPI, mirror.to_str().unwrap()), 0);
-    assert!(pdf_pages_rendered() > r0, "changing colour must invalidate PDF cache");
-    let bytes_blue = std::fs::read(&mpath).unwrap();
-    assert_ne!(bytes_yellow, bytes_blue, "Blue PDF must differ from Yellow PDF");
+    assert_eq!(pdf_pages_rendered(), r0, "another colour picked: the pages are as they were, from the cache");
+    assert_eq!(std::fs::read(&mpath).unwrap(), bytes_yellow);
+    recolor(&mut p0, HighlighterColor::Blue);
+    assert_eq!(store_save_page(&nb, 0, &p0), 0);
+    assert_eq!(export_mirror_pdf(&nb, DPI, mirror.to_str().unwrap()), 0);
+    assert!(pdf_pages_rendered() > r0, "a recoloured page is drawn again");
+    assert_ne!(bytes_yellow, std::fs::read(&mpath).unwrap(), "Blue PDF must differ from Yellow PDF");
 
     // 5. Settings persistence round-trip & unknown value preservation
     for idx in 0..HighlighterColor::COUNT as i32 {
@@ -209,7 +220,36 @@ fn colorful_highlighter_pdf_and_png_export_and_cache() {
     let saved_ini = std::fs::read_to_string(&ini_path).unwrap();
     assert!(saved_ini.contains("highlighter_color=ultraviolet"), "unknown colour preserved on disk:\n{saved_ini}");
 
-    // 6. The Dark shade darkens the colour itself, not only fills it in: a Dark stroke's middle is the colour at
+    // 6. Each stroke keeps the colour it was drawn in (the owner's Scribe: one page of samples came out all in the
+    // colour picked last): yellow, blue and gray strokes on one page, purple picked now.
+    let mut mixed = NotebookInfo::default();
+    assert_eq!(store_create("Mixed", "", PAPER_BLANK, &mut mixed), 0);
+    let mut pm = page_new(400, 500, PAPER_BLANK);
+    for (y, c) in [(100.0, HighlighterColor::Yellow), (250.0, HighlighterColor::Blue), (400.0, HighlighterColor::Gray)] {
+        let mut s = hl_line(40.0, y, 360.0, y, 0.5, 80 + y as u32, TIP_HIGHLIGHTER_VERTICAL);
+        s.ext[0] = c as u8;
+        page_add(&mut pm, s);
+    }
+    assert_eq!(store_save_page(&mixed, 0, &pm), 0);
+    export_set_highlighter_color(HighlighterColor::Purple);
+    let mut png = Buf::default();
+    assert_eq!(export_page_png(&mixed, 0, DPI, &mut png), 0);
+    let (_, _, ct, data) = decode_png(&png.data);
+    assert_eq!(ct, png::ColorType::Rgb);
+    let at = |y: usize| {
+        let i = (y * 400 + 200) * 3;
+        [data[i] as i32, data[i + 1] as i32, data[i + 2] as i32]
+    };
+    let (yl, bl, gr) = (at(100), at(250), at(400));
+    assert!(yl[0] >= 240 && yl[1] >= 215 && yl[2] <= 130, "the yellow stroke stays yellow: {yl:?}");
+    assert!(bl[2] > bl[0] + 60 && bl[1] > bl[0] + 30, "the blue stroke stays blue: {bl:?}");
+    assert!(gr[0] < 250 && gr[0] == gr[1] && gr[1] == gr[2], "the gray stroke stays gray: {gr:?}");
+    let mut pdf = Buf::default();
+    assert_eq!(export_notebook_pdf(&mixed, DPI, &mut pdf), 0);
+    assert!(String::from_utf8_lossy(&pdf.data).contains("/ColorSpace /DeviceRGB"));
+    page_free(pm);
+
+    // 7. The Dark shade darkens the colour itself, not only fills it in: a Dark stroke's middle is the colour at
     // HL_DARK (0.7), still blue, and well below a Medium one's.
     let mut shades = NotebookInfo::default();
     assert_eq!(store_create("Shades", "", PAPER_BLANK, &mut shades), 0);
@@ -218,8 +258,8 @@ fn colorful_highlighter_pdf_and_png_export_and_cache() {
     let mut dark = hl_line(40.0, 300.0, 360.0, 300.0, 1.0, 71, TIP_HIGHLIGHTER_VERTICAL);
     highlighter_shade_apply(&mut dark.params, 2);
     page_add(&mut ps, dark);
+    recolor(&mut ps, HighlighterColor::Blue);
     assert_eq!(store_save_page(&shades, 0, &ps), 0);
-    export_set_highlighter_color(HighlighterColor::Blue);
     let mut png = Buf::default();
     assert_eq!(export_page_png(&shades, 0, DPI, &mut png), 0);
     let (_, _, _, data) = decode_png(&png.data);

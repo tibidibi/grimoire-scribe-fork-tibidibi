@@ -4955,6 +4955,9 @@ fn draw_begin(a: &mut App, ev: &InEvent) {
     // (stroke_new cannot fail here: the C's NULL check has nothing to catch)
     let mut cur = if erase { stroke_new(TOOL_ERASER, &prm, erase_seed(ps.tool, seed)) } else { stroke_new(ps.tool, &prm, seed) };
     stroke_mark_tip(&mut cur); // live and replayed, it keeps the tip it is drawn with now
+    if !erase && ps.tool == TOOL_HIGHLIGHTER {
+        cur.ext[0] = st.highlighter_color.clamp(0, HighlighterColor::COUNT as i32 - 1) as u8; // (its colour, kept: FORMAT.md ext[0])
+    }
     let (ppx, pstride) = if paper { (s.paper.px.clone(), s.paper.stride) } else { (None, 0) };
     stroke_brush_begin(&mut s.bs, &cur, dpi, ppx, 0, 0, pstride);
     let first = sample_of(s, ev);
@@ -14399,6 +14402,10 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             Some(x) => csnprintf!(out, cap, "%d", stroke_tip(x) as i32),
             None => csnprintf!(out, cap, "%s", ""),
         };
+    } else if key == "stroke_color" {
+        // The newest stroke's highlighter colour (settings.ini's names; gray for other ink); empty with no stroke.
+        let x = if has_page { newest(s) } else { None };
+        csnprintf!(out, cap, "%s", x.map_or("", |x| stroke_highlighter_color(x).name()));
     } else if key == "stroke_settings" {
         // Whose pen feel the newest stroke was drawn with: the tool whose settings its parameters
         // are (its look's tool tried first), "eraser" also for the eraser's at the zoom now (the

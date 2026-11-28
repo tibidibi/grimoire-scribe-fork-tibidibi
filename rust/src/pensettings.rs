@@ -36,7 +36,8 @@ fn hl_color_h() -> i32 {
     ui_px(100.0) + ui_px(20.0)
 }
 
-/// The highlighter's colour picked on Pen feel or its quick-size card: saved, and exports use it from now on.
+/// The highlighter's colour picked on Pen feel or its quick-size card: saved, and the strokes drawn from now on
+/// keep it.
 pub(crate) fn pick_hl_color(a: &mut App, i: i32) {
     let i = clampi(i, 0, HighlighterColor::COUNT as i32 - 1);
     if a.settings.highlighter_color != i {

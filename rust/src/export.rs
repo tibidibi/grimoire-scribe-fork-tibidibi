@@ -58,15 +58,22 @@ impl HighlighterColor {
 
 static HL_EXPORT_COLOR: AtomicI32 = AtomicI32::new(0);
 
-/// Sets the highlighter export colour used by PDF/PNG/ZIP exports (and inherited by forked mirror
-/// and share children).
+/// Sets the highlighter colour picked (Pen feel, the quick-size card): the colour new highlighter strokes are
+/// drawn in (the editor writes it into each, ext[0]; exports draw every stroke in its own), and the one a colour
+/// Kindle's screen shows highlights in.
 pub fn export_set_highlighter_color(c: HighlighterColor) {
     HL_EXPORT_COLOR.store(c as i32, Ordering::Relaxed);
 }
 
-/// The highlighter export colour currently in use.
+/// The highlighter colour picked now.
 pub fn export_highlighter_color() -> HighlighterColor {
     HighlighterColor::from_index(HL_EXPORT_COLOR.load(Ordering::Relaxed))
+}
+
+/// The colour a highlighter stroke was drawn in (docs/FORMAT.md, ext[0]: the palette's index, which is
+/// HighlighterColor's); Gray for any other stroke, and for an index this version does not have.
+pub fn stroke_highlighter_color(s: &Stroke) -> HighlighterColor {
+    if s.tool == TOOL_HIGHLIGHTER { HighlighterColor::from_index(s.ext[0] as i32) } else { HighlighterColor::Gray }
 }
 
 // ---- Buf ----
@@ -357,11 +364,11 @@ fn color_picture(nb: &str, paper: PaperKind, w: i32, h: i32, keep: bool) -> Opti
 }
 
 /// Renders `p` (all layers) into both the gray canvas `c` and an 8-bit RGB plane, drawing every
-/// highlighter stroke (`s.tool == TOOL_HIGHLIGHTER`) as a translucent coloured multiply filter in
-/// `hl_rgb` while keeping all other ink grayscale and preserving draw order, overlays, erase strokes,
+/// highlighter stroke in a colour (stroke_highlighter_color) as a translucent multiply filter in its colour
+/// while keeping all other ink, Gray highlighter strokes too, grayscale and preserving draw order, overlays, erase strokes,
 /// scoped floor layers and any 3-channel RGB background picture (`pic_px`).
 /// Returns `None` on out-of-memory (falling back to normal gray rendering in `c`).
-fn render_page_color(p: &Page, dpi: f32, c: &mut Canvas, pic_px: Option<Vec<u8>>, hl_rgb: [u8; 3]) -> Option<Vec<u8>> {
+fn render_page_color(p: &Page, dpi: f32, c: &mut Canvas, pic_px: Option<Vec<u8>>) -> Option<Vec<u8>> {
     let (w, h) = (p.w, p.h);
     let full = Rect { x: 0, y: 0, w, h };
     page_paper_render(c, p, full, dpi);
@@ -430,19 +437,22 @@ fn render_page_color(p: &Page, dpi: f32, c: &mut Canvas, pic_px: Option<Vec<u8>>
     // fuller: its own table, from the colour times HL_DARK.
     const HL_SPAN: f32 = 255.0 - 110.0;
     const HL_DARK: f32 = 0.7;
-    let lut_of = |k: f32| {
+    let lut_of = |rgb: [u8; 3], k: f32| {
         let mut lut = [[256u16; 3]; 146];
         for (delta, row) in lut.iter_mut().enumerate().skip(1) {
             let a = (delta as f32 / HL_SPAN).min(1.0);
             let ac = 1.0 - (1.0 - a).powf(1.4);
             for ch in 0..3 {
-                let t = 1.0 - ac * (1.0 - k * hl_rgb[ch] as f32 / 255.0);
+                let t = 1.0 - ac * (1.0 - k * rgb[ch] as f32 / 255.0);
                 row[ch] = ((t * 256.0 + 0.5) as i32).clamp(0, 256) as u16;
             }
         }
         lut
     };
-    let (hl_lut, dark_lut) = (lut_of(1.0), lut_of(HL_DARK));
+    // (each colour's two tables, by HighlighterColor's index; Gray has none)
+    let luts: Vec<_> = (0..HighlighterColor::COUNT as i32)
+        .map(|i| HighlighterColor::from_index(i).rgb().map(|rgb| [lut_of(rgb, 1.0), lut_of(rgb, HL_DARK)]))
+        .collect();
     let dark_from = (HL_SHADES[1] + HL_SHADES[2]) / 2.0;
 
     let mut b = BrushState::default();
@@ -477,7 +487,7 @@ fn render_page_color(p: &Page, dpi: f32, c: &mut Canvas, pic_px: Option<Vec<u8>>
             continue;
         }
 
-        if s.tool == TOOL_HIGHLIGHTER {
+        if let Some(tables) = luts[stroke_highlighter_color(s) as usize].as_ref() {
             // Render this single highlighter stroke on a fresh white scratch canvas of size r to
             // extract its exact per-pixel coverage (works for every tip variant: round, old vertical,
             // and uniform vertical), then multiply-composite it onto rgb and also draw onto gray c.
@@ -497,7 +507,7 @@ fn render_page_color(p: &Page, dpi: f32, c: &mut Canvas, pic_px: Option<Vec<u8>>
                     for lx in 0..r.w {
                         let v = hc.px[hrow + lx as usize];
                         if v < 255 {
-                            let lut = (if s.params.opacity_max > dark_from { &dark_lut } else { &hl_lut })[(255 - v).min(145) as usize];
+                            let lut = tables[(s.params.opacity_max > dark_from) as usize][(255 - v).min(145) as usize];
                             let at = rrow + (lx * 3) as usize;
                             rgb[at] = ((rgb[at] as u32 * lut[0] as u32 + 128) >> 8) as u8;
                             rgb[at + 1] = ((rgb[at + 1] as u32 * lut[1] as u32 + 128) >> 8) as u8;
@@ -653,8 +663,7 @@ fn render_page_links(
     // A colour page's picture first, before the page's canvas: decoded once, its luma kept in the picture
     // cache for the gray page below (bgimage_render_color), so the decode never sits beside the canvases.
     let colour = color.is_some() && layers == PAGE_LAYER_ALL && paper_is_image(p.paper) && bgimage_channels(nb.id.as_str(), p.paper) == 3;
-    let hl_rgb = if color.is_some() && layers == PAGE_LAYER_ALL { export_highlighter_color().rgb() } else { None };
-    let has_hl = hl_rgb.is_some() && p.strokes.iter().any(|s| s.tool == TOOL_HIGHLIGHTER);
+    let has_hl = color.is_some() && layers == PAGE_LAYER_ALL && p.strokes.iter().any(|s| stroke_highlighter_color(s) != HighlighterColor::Gray);
     let mut pic = None;
     let mut next_shares = false;
     if colour {
@@ -673,7 +682,7 @@ fn render_page_links(
         links.doc = doclinks_targets(links.docs, &p, nb.page_ids[index as usize]);
     }
     if has_hl {
-        let rgb = render_page_color(&p, dpi, c, pic.map(|b| b.px), hl_rgb.unwrap());
+        let rgb = render_page_color(&p, dpi, c, pic.map(|b| b.px));
         if let Some(color) = color {
             *color = rgb;
         }
@@ -761,7 +770,7 @@ pub fn export_page_png_ex(nb: &NotebookInfo, index: i32, dpi: f32, layers: i32, 
     let mut c = Canvas::default();
     let mut paper: u32 = 0;
     let mut color: Option<Vec<u8>> = None;
-    let want_color = layers == PAGE_LAYER_ALL && export_highlighter_color() != HighlighterColor::Gray;
+    let want_color = layers == PAGE_LAYER_ALL;
     if index < 0
         || index >= nb.npages()
         || shrink < 1
