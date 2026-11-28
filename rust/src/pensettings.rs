@@ -31,9 +31,43 @@ pub static HL_COLOR_NAMES: [&str; 7] = [
     nc_("highlighter color", "Purple"),
 ];
 
-/// Height Pen feel's highlighter tab keeps under its sliders for the Color row (one line: name, strip).
-fn hl_color_h() -> i32 {
-    ui_px(100.0) + ui_px(20.0)
+/// The highlighter's tips by their place in brush::HL_TIPS, as Pen feel's Tip row names them.
+static HL_TIP_NAMES_UI: [&str; 3] = [
+    // TRANSLATORS: Pen feel's highlighter Tip row: the tip as earlier versions drew it, a vertical edge whose
+    // dabs show as faint stripes (about 300 px at 34 px in bold).
+    nc_("highlighter tip", "Classic"),
+    // TRANSLATORS: Pen feel's highlighter Tip row: like a felt marker, an even shade that darkens where the
+    // pen comes back over it (about 300 px at 34 px in bold).
+    nc_("highlighter tip", "Marker"),
+    // TRANSLATORS: Pen feel's highlighter Tip row: one even shade for the whole stroke, however often the pen
+    // goes over a spot (about 300 px at 34 px in bold).
+    nc_("highlighter tip", "Even"),
+];
+
+/// How many rows of choices Pen feel's tab `t` has under its sliders, each as tall as a slider row: the
+/// highlighter's Color and Tip.
+fn choice_rows(t: ToolKind) -> i32 {
+    if t == TOOL_HIGHLIGHTER { 2 } else { 0 }
+}
+
+/// A row of choices laid out as a slider row is (`row` as slider_rows has it): its name where a slider's name is,
+/// then the choices as one strip where the slider's track runs; the one in use is a gray box under black letters
+/// (a dark segment's white letters can hide which one it is, and some themes draw no dark segment).
+fn draw_choice_row(c: &mut Canvas, hits: &mut HitList, row: Rect, name: &str, ctx: &'static str, names: &[&'static str], cur: i32, id: i32) {
+    canvas_fill(c, row, 255);
+    let mut sl = Slider::default();
+    ui_slider_layout(&mut sl, row);
+    font_draw_left(c, FontFace::Regular, ui_text_size(), Rect { x: row.x, y: row.y, w: sl.track.x - row.x, h: row.h }, name, 0);
+    let x0 = sl.track.x - ui_slider_knob_radius();
+    let strip = Rect { x: x0, y: row.y, w: row.x + row.w - x0, h: row.h };
+    let segs = crate::library::settings_strip(c, strip, names.len() as i32, -1);
+    for (i, r) in segs.iter().enumerate().take(names.len()) {
+        if i as i32 == cur {
+            canvas_round_rect(c, rect_inflate(*r, -ui_px(6.0)), ui_px(10.0), 190, true, 0);
+        }
+        ui_text(c, FontFace::Caps, ui_small_size(), ui_small_size(), rect_inflate(*r, -ui_px(6.0)), c_(ctx, names[i]), 1, true, 0);
+        hits_add(hits, *r, id, i as i32);
+    }
 }
 
 /// The highlighter's colour picked on Pen feel or its quick-size card: saved, and the strokes drawn from now on
@@ -426,7 +460,6 @@ fn draw_all(a: &mut App) {
     // them for their labels)
     let top = ty + tabh + ui_px(60.0);
     let gs = ui_px(500.0);
-    let a_hl_tip = a.settings.highlighter_tip;
     {
         let App { screen: c, ps, .. } = &mut *a;
         let s = ps.as_deref_mut().expect("Pen feel's state");
@@ -453,33 +486,6 @@ fn draw_all(a: &mut App) {
             0,
         );
         hits_add(&mut s.hits, reset, H_RESET, 0);
-        if s.tab == TOOL_HIGHLIGHTER {
-            // Its tip (settings.ini highlighter_tip), in the footer right of Reset tool: the name, then the three as one strip, the one in use dark.
-            let cur = clampi(a_hl_tip, 0, HL_TIPS.len() as i32 - 1);
-            // TRANSLATORS: Pen feel's highlighter tab: the name left of its three tips (about 350 px at 44 px).
-            let name = tr("Tip:");
-            let nx = reset.x + reset.w + ui_px(40.0);
-            let nw = font_measure(FontFace::Regular, ui_text_size(), name) + ui_px(24.0);
-            ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), Rect { x: nx, y: reset.y, w: nw, h: reset.h }, name, 1, false, 0);
-            const TIPS: [&str; 3] = [
-                // TRANSLATORS: Pen feel's highlighter Tip row: the tip as earlier versions drew it, a vertical edge whose
-                // dabs show as faint stripes (about 400 px at 44 px).
-                nc_("highlighter tip", "Classic"),
-                // TRANSLATORS: Pen feel's highlighter Tip row: like a felt marker, an even shade that darkens where the
-                // pen comes back over it (about 400 px at 44 px).
-                nc_("highlighter tip", "Marker"),
-                // TRANSLATORS: Pen feel's highlighter Tip row: one even shade for the whole stroke, however often the pen
-                // goes over a spot (about 400 px at 44 px).
-                nc_("highlighter tip", "Even"),
-            ];
-            let strip = Rect { x: nx + nw, y: reset.y, w: page.footer.x + page.footer.w - (nx + nw), h: reset.h };
-            let segs = crate::library::settings_strip(c, strip, TIPS.len() as i32, cur);
-            for (i, r) in segs.iter().enumerate().take(TIPS.len()) {
-                let on = i as i32 == cur;
-                ui_text(c, FontFace::Caps, ui_text_size(), ui_small_size(), rect_inflate(*r, -ui_px(16.0)), c_("highlighter tip", TIPS[i]), 1, true, if on { 255 } else { 0 });
-                hits_add(&mut s.hits, *r, H_HL_TIP, i as i32);
-            }
-        }
         // The tools are one card divided into segments, not a row of separate cards: the tool in
         // use is the strip's dark segment, and one rule separates each two.
         let strip = Rect { x: m, y: ty, w: aw - 2 * m, h: tabh };
@@ -518,11 +524,8 @@ fn draw_all(a: &mut App) {
     let mut y = st(a).readout.y + st(a).readout.h + ui_px(30.0);
     canvas_hline(&mut a.screen, m, aw - m, y, ui_px(3.0), 0);
     y += ui_px(16.0);
-    let mut avail = ah - y - ui_px(190.0); // (the foot: Reset tool, as Settings' pages leave it)
-    if tab == TOOL_HIGHLIGHTER {
-        avail -= hl_color_h();
-    }
-    let mut count = 0;
+    let avail = ah - y - ui_px(190.0); // (the foot: Reset tool, as Settings' pages leave it)
+    let mut count = choice_rows(tab);
     for p in pi.iter() {
         count += visible_param(p, tab) as i32;
     }
@@ -554,26 +557,20 @@ fn draw_all(a: &mut App) {
         i += 1;
     }
     if tab == TOOL_HIGHLIGHTER {
-        // Its colour (settings.ini highlighter_color): the name, then the seven as one strip, the one in use gray.
-        let cur = clampi(a.settings.highlighter_color, 0, HighlighterColor::COUNT as i32 - 1);
+        // Its colour (settings.ini highlighter_color) and tip (highlighter_tip), each a row as tall as a slider's.
+        let color = clampi(a.settings.highlighter_color, 0, HighlighterColor::COUNT as i32 - 1);
+        let tip = clampi(a.settings.highlighter_tip, 0, HL_TIPS.len() as i32 - 1);
         let App { screen: c, ps, .. } = &mut *a;
         let s = ps.as_deref_mut().expect("Pen feel's state");
-        let row = Rect { x: m, y: y + ui_px(20.0), w: aw - 2 * m, h: ui_px(100.0) };
-        let name_w = row.w * 22 / 100;
-        // TRANSLATORS: Pen feel's highlighter tab: the name left of its colour strip (about 350 px at 44 px). The
-        // highlighter's colour on a colour Kindle's screen and in exported PDFs, PNGs and ZIPs (gray on a gray Kindle).
-        let name = tr("Color:");
-        ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), Rect { x: row.x, y: row.y, w: name_w - ui_px(16.0), h: row.h }, name, 2, false, 0);
-        let strip = Rect { x: row.x + name_w, y: row.y, w: row.w - name_w, h: row.h };
-        // The one in use is a gray box under black letters (a dark segment's white letters hid which colour it is).
-        let segs = crate::library::settings_strip(c, strip, HighlighterColor::COUNT as i32, -1);
-        for (i, r) in segs.iter().enumerate().take(HighlighterColor::COUNT) {
-            if i as i32 == cur {
-                canvas_round_rect(c, rect_inflate(*r, -ui_px(8.0)), ui_px(10.0), 190, true, 0);
-            }
-            ui_text(c, FontFace::Caps, ui_small_size(), ui_small_size(), rect_inflate(*r, -ui_px(8.0)), c_("highlighter color", HL_COLOR_NAMES[i]), 1, true, 0);
-            hits_add(&mut s.hits, *r, H_HL_COLOR, i as i32);
-        }
+        let row = rect_inflate(Rect { x: m, y, w: aw - 2 * m, h: rh }, -ui_px(10.0));
+        // TRANSLATORS: Pen feel's highlighter tab: the name of its colour row, where a slider's name is (about 600 px
+        // at 44 px). The highlighter's colour on a colour Kindle's screen and in exported PDFs, PNGs and ZIPs (gray on a
+        // gray Kindle).
+        draw_choice_row(c, &mut s.hits, row, tr("Color"), "highlighter color", &HL_COLOR_NAMES, color, H_HL_COLOR);
+        let row = Rect { y: row.y + rh, ..row };
+        // TRANSLATORS: Pen feel's highlighter tab: the name of its tip row, where a slider's name is (about 600 px at
+        // 44 px).
+        draw_choice_row(c, &mut s.hits, row, tr("Tip"), "highlighter tip", &HL_TIP_NAMES_UI, tip, H_HL_TIP);
         return;
     }
     if tab != TOOL_ERASER {
@@ -1232,7 +1229,8 @@ mod tests {
         let colours: Vec<Rect> = st(&mut a).hits.h.iter().filter(|h| h.id == H_HL_COLOR).map(|h| h.r).collect();
         assert_eq!(colours.len(), HighlighterColor::COUNT);
         let n = st(&mut a).nsliders as usize;
-        assert!(n > 0 && st(&mut a).slider_rows[..n].iter().all(|r| r.h >= ui_px(58.0)), "sliders still draggable");
+        // (13 sliders and the two choice rows share the page: each row stays about 5 mm tall)
+        assert!(n > 0 && st(&mut a).slider_rows[..n].iter().all(|r| r.h >= ui_px(56.0)), "sliders still draggable");
         let last = st(&mut a).slider_rows[n - 1];
         assert!(colours.iter().all(|r| r.y >= last.y + last.h && r.y + r.h <= a.h - ui_px(150.0)), "under the sliders, above the foot");
         pick_hl_color(&mut a, 1);
@@ -1249,7 +1247,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // The highlighter tab has its Tip strip in the footer (they stay big enough to drag), a pick saves
+    // The highlighter tab has its Tip row under its Color row, both as slider rows are (they stay big enough to drag), a pick saves
     // settings.ini's highlighter_tip and gives new strokes that tip; Reset tool brings back Classic; other tabs have none.
     #[test]
     fn the_highlighter_tab_picks_its_tip() {
@@ -1267,9 +1265,12 @@ mod tests {
         let tips: Vec<Rect> = st(&mut a).hits.h.iter().filter(|h| h.id == H_HL_TIP).map(|h| h.r).collect();
         assert_eq!(tips.len(), HL_TIPS.len());
         let n = st(&mut a).nsliders as usize;
-        assert!(n > 0 && st(&mut a).slider_rows[..n].iter().all(|r| r.h >= ui_px(58.0)), "sliders still draggable");
+        // (13 sliders and the two choice rows share the page: each row stays about 5 mm tall)
+        assert!(n > 0 && st(&mut a).slider_rows[..n].iter().all(|r| r.h >= ui_px(56.0)), "sliders still draggable");
         let last = st(&mut a).slider_rows[n - 1];
-        assert!(tips.iter().all(|r| r.y >= last.y + last.h && r.y + r.h <= a.h), "under the sliders, in the footer");
+        let colours: Vec<Rect> = st(&mut a).hits.h.iter().filter(|h| h.id == H_HL_COLOR).map(|h| h.r).collect();
+        assert!(tips.iter().all(|r| r.h == last.h && r.y == colours[0].y + last.h + ui_px(20.0)), "a slider row's height, under the Color row");
+        assert!(tips.iter().all(|r| r.x >= last.x && r.x + r.w <= last.x + last.w), "within the sliders' width");
         pick_hl_tip(&mut a, 2);
         assert_eq!((a.settings.highlighter_tip, brush_tip_current(TOOL_HIGHLIGHTER)), (2, TIP_HIGHLIGHTER_EVEN));
         let ini = std::fs::read_to_string(root.join("settings.ini")).unwrap_or_default();

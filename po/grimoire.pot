@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.2.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-11-28 21:45+0100\n"
+"POT-Creation-Date: 2026-11-28 22:27+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5621,6 +5621,27 @@ msgctxt "highlighter color"
 msgid "Purple"
 msgstr ""
 
+#. TRANSLATORS: Pen feel's highlighter Tip row: the tip as earlier versions drew it, a vertical edge whose
+#. dabs show as faint stripes (about 300 px at 34 px in bold).
+#: rust/src/pensettings.rs
+msgctxt "highlighter tip"
+msgid "Classic"
+msgstr ""
+
+#. TRANSLATORS: Pen feel's highlighter Tip row: like a felt marker, an even shade that darkens where the
+#. pen comes back over it (about 300 px at 34 px in bold).
+#: rust/src/pensettings.rs
+msgctxt "highlighter tip"
+msgid "Marker"
+msgstr ""
+
+#. TRANSLATORS: Pen feel's highlighter Tip row: one even shade for the whole stroke, however often the pen
+#. goes over a spot (about 300 px at 34 px in bold).
+#: rust/src/pensettings.rs
+msgctxt "highlighter tip"
+msgid "Even"
+msgstr ""
+
 #. TRANSLATORS: an angle on Pen feel's sliders and in its readout ("45 deg"); "%d°" is fine.
 #: rust/src/pensettings.rs
 #, c-format
@@ -5710,32 +5731,6 @@ msgstr ""
 msgid "Reset tool"
 msgstr ""
 
-#. TRANSLATORS: Pen feel's highlighter tab: the name left of its three tips (about 350 px at 44 px).
-#: rust/src/pensettings.rs
-msgid "Tip:"
-msgstr ""
-
-#. TRANSLATORS: Pen feel's highlighter Tip row: the tip as earlier versions drew it, a vertical edge whose
-#. dabs show as faint stripes (about 400 px at 44 px).
-#: rust/src/pensettings.rs
-msgctxt "highlighter tip"
-msgid "Classic"
-msgstr ""
-
-#. TRANSLATORS: Pen feel's highlighter Tip row: like a felt marker, an even shade that darkens where the
-#. pen comes back over it (about 400 px at 44 px).
-#: rust/src/pensettings.rs
-msgctxt "highlighter tip"
-msgid "Marker"
-msgstr ""
-
-#. TRANSLATORS: Pen feel's highlighter Tip row: one even shade for the whole stroke, however often the pen
-#. goes over a spot (about 400 px at 44 px).
-#: rust/src/pensettings.rs
-msgctxt "highlighter tip"
-msgid "Even"
-msgstr ""
-
 #. TRANSLATORS: over Pen feel's test pad, which the pen draws on with the tool (1180 px at 34 px).
 #: rust/src/pensettings.rs
 msgid "test pad"
@@ -5747,10 +5742,17 @@ msgstr ""
 msgid "test pad (white ink: try it on the black)"
 msgstr ""
 
-#. TRANSLATORS: Pen feel's highlighter tab: the name left of its colour strip (about 350 px at 44 px). The
-#. highlighter's colour on a colour Kindle's screen and in exported PDFs, PNGs and ZIPs (gray on a gray Kindle).
+#. TRANSLATORS: Pen feel's highlighter tab: the name of its colour row, where a slider's name is (about 600 px
+#. at 44 px). The highlighter's colour on a colour Kindle's screen and in exported PDFs, PNGs and ZIPs (gray on a
+#. gray Kindle).
 #: rust/src/pensettings.rs
-msgid "Color:"
+msgid "Color"
+msgstr ""
+
+#. TRANSLATORS: Pen feel's highlighter tab: the name of its tip row, where a slider's name is (about 600 px at
+#. 44 px).
+#: rust/src/pensettings.rs
+msgid "Tip"
 msgstr ""
 
 #. TRANSLATORS: Pen feel's eraser tab: the name of the row that picks how the eraser works, left

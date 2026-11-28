@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-11-28 21:45+0100\n"
+"POT-Creation-Date: 2026-11-28 22:27+0100\n"
 "PO-Revision-Date: 2026-11-16 00:00+0000\n"
 "Last-Translator: draft\n"
 "Language-Team: Polish\n"
@@ -5721,7 +5721,7 @@ msgstr "Zielony"
 #: rust/src/pensettings.rs
 msgctxt "highlighter color"
 msgid "Blue"
-msgstr "Niebieski"
+msgstr "Nieb."
 
 #: rust/src/pensettings.rs
 msgctxt "highlighter color"
@@ -5731,12 +5731,33 @@ msgstr "Różowy"
 #: rust/src/pensettings.rs
 msgctxt "highlighter color"
 msgid "Orange"
-msgstr "Pomarańczowy"
+msgstr "Pomar."
 
 #: rust/src/pensettings.rs
 msgctxt "highlighter color"
 msgid "Purple"
-msgstr "Fioletowy"
+msgstr "Fiol."
+
+#. TRANSLATORS: Pen feel's highlighter Tip row: the tip as earlier versions drew it, a vertical edge whose
+#. dabs show as faint stripes (about 300 px at 34 px in bold).
+#: rust/src/pensettings.rs
+msgctxt "highlighter tip"
+msgid "Classic"
+msgstr "Klasyczna"
+
+#. TRANSLATORS: Pen feel's highlighter Tip row: like a felt marker, an even shade that darkens where the
+#. pen comes back over it (about 300 px at 34 px in bold).
+#: rust/src/pensettings.rs
+msgctxt "highlighter tip"
+msgid "Marker"
+msgstr "Marker"
+
+#. TRANSLATORS: Pen feel's highlighter Tip row: one even shade for the whole stroke, however often the pen
+#. goes over a spot (about 300 px at 34 px in bold).
+#: rust/src/pensettings.rs
+msgctxt "highlighter tip"
+msgid "Even"
+msgstr "Równa"
 
 #. TRANSLATORS: an angle on Pen feel's sliders and in its readout ("45 deg"); "%d°" is fine.
 #: rust/src/pensettings.rs
@@ -5827,32 +5848,6 @@ msgstr "Czułość rysika: %s"
 msgid "Reset tool"
 msgstr "Przywróć narzędzie"
 
-#. TRANSLATORS: Pen feel's highlighter tab: the name left of its three tips (about 350 px at 44 px).
-#: rust/src/pensettings.rs
-msgid "Tip:"
-msgstr "Końcówka:"
-
-#. TRANSLATORS: Pen feel's highlighter Tip row: the tip as earlier versions drew it, a vertical edge whose
-#. dabs show as faint stripes (about 400 px at 44 px).
-#: rust/src/pensettings.rs
-msgctxt "highlighter tip"
-msgid "Classic"
-msgstr "Klasyczna"
-
-#. TRANSLATORS: Pen feel's highlighter Tip row: like a felt marker, an even shade that darkens where the
-#. pen comes back over it (about 400 px at 44 px).
-#: rust/src/pensettings.rs
-msgctxt "highlighter tip"
-msgid "Marker"
-msgstr "Marker"
-
-#. TRANSLATORS: Pen feel's highlighter Tip row: one even shade for the whole stroke, however often the pen
-#. goes over a spot (about 400 px at 44 px).
-#: rust/src/pensettings.rs
-msgctxt "highlighter tip"
-msgid "Even"
-msgstr "Równa"
-
 #. TRANSLATORS: over Pen feel's test pad, which the pen draws on with the tool (1180 px at 34 px).
 #: rust/src/pensettings.rs
 msgid "test pad"
@@ -5864,11 +5859,18 @@ msgstr "pole testowe"
 msgid "test pad (white ink: try it on the black)"
 msgstr "pole testowe (biały tusz: spróbuj na czarnym)"
 
-#. TRANSLATORS: Pen feel's highlighter tab: the name left of its colour strip (about 350 px at 44 px). The
-#. highlighter's colour on a colour Kindle's screen and in exported PDFs, PNGs and ZIPs (gray on a gray Kindle).
+#. TRANSLATORS: Pen feel's highlighter tab: the name of its colour row, where a slider's name is (about 600 px
+#. at 44 px). The highlighter's colour on a colour Kindle's screen and in exported PDFs, PNGs and ZIPs (gray on a
+#. gray Kindle).
 #: rust/src/pensettings.rs
-msgid "Color:"
-msgstr "Kolor:"
+msgid "Color"
+msgstr "Kolor"
+
+#. TRANSLATORS: Pen feel's highlighter tab: the name of its tip row, where a slider's name is (about 600 px at
+#. 44 px).
+#: rust/src/pensettings.rs
+msgid "Tip"
+msgstr "Końcówka"
 
 #. TRANSLATORS: Pen feel's eraser tab: the name of the row that picks how the eraser works, left
 #. of its two choices, as a slider's name is left of it (720 px at 44 px, or two lines at 34 px).
@@ -6879,6 +6881,9 @@ msgstr "Zaznaczono: naciśnij Cmd/Ctrl+C"
 msgctxt "studio"
 msgid "Copied"
 msgstr "Skopiowano"
+
+#~ msgid "Color:"
+#~ msgstr "Kolor:"
 
 #~ msgid "Packages"
 #~ msgstr "Pakiety"
